@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Offline — PulseMatrix</title>
+    <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg?v=8">
+    <meta name="theme-color" content="#09090b">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #09090b;
+            color: #f4f4f5;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+        }
+        .box {
+            max-width: 380px;
+            width: 100%;
+            background: #121215;
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 16px;
+            padding: 2rem 1.75rem;
+            text-align: center;
+        }
+        img { width: 42px; height: 42px; margin-bottom: 1rem; border-radius: 10px; }
+        h1 { font-size: 1.15rem; font-weight: 600; margin-bottom: 0.45rem; }
+        p { font-size: 0.88rem; color: #a1a1aa; line-height: 1.55; margin-bottom: 1.35rem; }
+        button {
+            background: #f4f4f5;
+            color: #09090b;
+            border: none;
+            border-radius: 8px;
+            padding: 0.65rem 1.25rem;
+            font-size: 0.88rem;
+            font-weight: 600;
+            cursor: pointer;
+            width: 100%;
+        }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <img src="/static/img/logo.svg?v=8" alt="PulseMatrix">
+        <h1>You're currently offline</h1>
+        <p>PulseMatrix needs an active connection to sync your live ledger and currency rates. Reconnect and tap below.</p>
+        <button onclick="window.location.reload()">Try again</button>
+    </div>
+</body>
+</html>
+

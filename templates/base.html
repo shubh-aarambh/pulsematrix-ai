@@ -2,16 +2,21 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>{{.Title}} — PulseMatrix</title>
-    <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg?v=7">
-    <link rel="apple-touch-icon" href="/static/img/logo.svg?v=7">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg?v=8">
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/img/apple-touch-icon.png">
     <meta name="theme-color" content="#09090b">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="PulseMatrix">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=7">
+    <link rel="stylesheet" href="/static/css/style.css?v=8">
     <script>
         (function() {
             var r = document.documentElement;
@@ -27,14 +32,16 @@
     </script>
 </head>
 <body>
+    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeMobileSidebar()"></div>
     <div class="app-layout">
         <!-- Sidebar Navigation -->
-        <aside class="sidebar">
+        <aside class="sidebar" id="appSidebar">
             <div class="brand">
                 <a href="/" class="brand-logo">
-                    <img src="/static/img/logo.svg?v=7" alt="PulseMatrix" width="28" height="28" class="brand-logo-img">
+                    <img src="/static/img/logo.svg?v=8" alt="PulseMatrix" width="28" height="28" class="brand-logo-img">
                     <span class="brand-text">PulseMatrix</span>
                 </a>
+                <button type="button" class="btn-sidebar-close" onclick="closeMobileSidebar()" aria-label="Close navigation">&times;</button>
             </div>
 
             <div class="nav-section-label">Workspace</div>
@@ -92,6 +99,12 @@
                 {{end}}
             </nav>
 
+            <!-- Install App CTA (shown automatically when installable on Mobile/Desktop) -->
+            <button type="button" id="btnInstallApp" class="install-app-banner hidden" onclick="triggerPWAInstall()">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span>Install App</span>
+            </button>
+
             <div class="sidebar-footer">
                 <div class="user-pill" onclick="toggleSettingsModal()" title="Account settings">
                     <div class="user-avatar {{if .IsAdmin}}avatar-admin{{end}}">{{if .Username}}{{initial .Username}}{{else}}U{{end}}</div>
@@ -118,10 +131,10 @@
             </div>
             {{end}}
 
-            <!-- Clean Minimal Topbar -->
+            <!-- Responsive Single-Row Topbar -->
             <header class="topbar">
                 <div class="topbar-left">
-                    <button class="btn-mobile-menu" onclick="toggleMobileSidebar()" aria-label="Toggle Menu">
+                    <button type="button" class="btn-mobile-menu" onclick="toggleMobileSidebar()" aria-label="Open Menu">
                         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
                     </button>
                     <h1 class="page-title">{{.Title}}</h1>
@@ -141,11 +154,11 @@
 
                     <button type="button" class="cmd-trigger-btn" onclick="openCommandPalette()" title="Quick search (Ctrl+K)">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                        <span>Jump to…</span>
-                        <kbd class="cmd-kbd">⌘K</kbd>
+                        <span class="hide-tablet">Jump to…</span>
+                        <kbd class="cmd-kbd hide-mobile">⌘K</kbd>
                     </button>
 
-                    <button type="button" class="topbar-icon-btn" onclick="openFXModal()" title="Currency converter">
+                    <button type="button" class="topbar-icon-btn hide-mobile" onclick="openFXModal()" title="Currency converter">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"></path><path d="M3 11v-1a4 4 0 0 1 4-4h14"></path><path d="m7 22-4-4 4-4"></path><path d="M21 13v1a4 4 0 0 1-4 4H3"></path></svg>
                     </button>
 
@@ -153,12 +166,12 @@
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
                     </button>
 
-                    <button type="button" class="btn btn-secondary-sm" onclick="openReceiptModal()">
+                    <button type="button" class="btn btn-secondary-sm topbar-scan-btn" onclick="openReceiptModal()" title="Scan receipt or UPI SMS">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"></path><path d="M17 3h2a2 2 0 0 1 2 2v2"></path><path d="M21 17v2a2 2 0 0 1-2 2h-2"></path><path d="M7 21H5a2 2 0 0 1-2-2v-2"></path><line x1="7" y1="12" x2="17" y2="12"></line></svg>
-                        <span>Scan receipt</span>
+                        <span class="hide-tablet">Scan receipt</span>
                     </button>
 
-                    <button type="button" class="btn btn-primary-sm" onclick="openAddTxModal()">
+                    <button type="button" class="btn btn-primary-sm hide-mobile" onclick="openAddTxModal()">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
                         <span>Record expense</span>
                     </button>
@@ -172,6 +185,31 @@
             </div>
         </main>
     </div>
+
+    <!-- Native-Style Mobile Bottom Tab Bar (visible on <= 860px) -->
+    <nav class="mobile-bottom-nav no-print" aria-label="Mobile navigation">
+        <a href="/" class="mbn-item {{if eq .ActivePage "dashboard"}}active{{end}}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+            <span>Overview</span>
+        </a>
+        <a href="/transactions" class="mbn-item {{if eq .ActivePage "transactions"}}active{{end}}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
+            <span>Ledger</span>
+        </a>
+        <button type="button" class="mbn-item mbn-add" onclick="openAddTxModal()" aria-label="Record expense">
+            <span class="mbn-add-pill">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+            </span>
+        </button>
+        <a href="/goals" class="mbn-item {{if eq .ActivePage "goals"}}active{{end}}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><circle cx="12" cy="12" r="1.5"></circle></svg>
+            <span>Goals</span>
+        </a>
+        <button type="button" class="mbn-item" onclick="toggleMobileSidebar()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+            <span>More</span>
+        </button>
+    </nav>
 
     <!-- Appearance Drawer -->
     <div class="studio-backdrop" id="studioBackdrop" onclick="closeStudioDrawer()"></div>
@@ -235,9 +273,53 @@
                 <span class="text-muted text-sm">Shown below your greeting on Overview.</span>
             </div>
 
-            <button type="button" class="btn btn-secondary btn-block" onclick="resetStudioDefaults()">Reset to defaults</button>
+            <div>
+                <div class="studio-section-title">App Installation</div>
+                <button type="button" class="btn btn-secondary btn-block" onclick="closeStudioDrawer(); triggerPWAInstall();">Install PulseMatrix App</button>
+            </div>
+
+            <button type="button" class="btn btn-ghost btn-block" onclick="resetStudioDefaults()">Reset to defaults</button>
         </div>
     </aside>
+
+    <!-- iOS / Manual App Install Guide Modal -->
+    <div class="modal-backdrop" id="installGuideModal">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3>Install PulseMatrix App</h3>
+                <button class="modal-close" onclick="closeInstallGuideModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="modal-subtitle">Run PulseMatrix full-screen right from your home screen or desktop dock — no app store required.</p>
+                <div class="install-steps">
+                    <div class="install-step">
+                        <span class="install-step-num">1</span>
+                        <div>
+                            <strong>On iPhone / iPad (Safari)</strong>
+                            <p class="text-muted text-sm">Tap the <strong>Share</strong> icon in Safari's toolbar, then tap <strong>Add to Home Screen</strong>.</p>
+                        </div>
+                    </div>
+                    <div class="install-step">
+                        <span class="install-step-num">2</span>
+                        <div>
+                            <strong>On Android (Chrome / Edge)</strong>
+                            <p class="text-muted text-sm">Tap the browser menu (⋮) and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
+                        </div>
+                    </div>
+                    <div class="install-step">
+                        <span class="install-step-num">3</span>
+                        <div>
+                            <strong>On Windows / macOS (Chrome / Edge)</strong>
+                            <p class="text-muted text-sm">Click the <strong>Install</strong> icon on the right side of your address bar.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-primary" onclick="closeInstallGuideModal()">Got it</button>
+            </div>
+        </div>
+    </div>
 
     <!-- Command Palette Modal (Ctrl+K) -->
     <div class="modal-backdrop" id="commandPaletteModal">
@@ -438,6 +520,6 @@
             rate: {{.DisplayRate}}
         };
     </script>
-    <script src="/static/js/app.js?v=7"></script>
+    <script src="/static/js/app.js?v=8"></script>
 </body>
 </html>

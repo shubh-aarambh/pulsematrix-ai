@@ -21,6 +21,9 @@ type Config struct {
 	AdminAccessKey     string
 	AdminPortalPath    string
 	WebhookSecret      string
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
 }
 
 func Load() *Config {
@@ -50,7 +53,14 @@ func Load() *Config {
 		AdminAccessKey:     getEnv("ADMIN_ACCESS_KEY", "PM-OWNER-2026"),
 		AdminPortalPath:    portalPath,
 		WebhookSecret:      getEnv("WEBHOOK_SECRET", ""),
+		GoogleClientID:     strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
+		GoogleClientSecret: strings.TrimSpace(getEnv("GOOGLE_CLIENT_SECRET", "")),
+		GoogleRedirectURL:  strings.TrimSpace(getEnv("GOOGLE_REDIRECT_URL", "")),
 	}
+}
+
+func (c *Config) GoogleOAuthEnabled() bool {
+	return c.GoogleClientID != "" && c.GoogleClientSecret != ""
 }
 
 func getEnv(key, fallback string) string {

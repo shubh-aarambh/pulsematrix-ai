@@ -168,6 +168,9 @@ CREATE INDEX IF NOT EXISTS idx_networth_user          ON net_worth_items(user_id
 	_ = db.ensureColumn("users", "role", "TEXT NOT NULL DEFAULT 'user'")
 	_ = db.ensureColumn("users", "status", "TEXT NOT NULL DEFAULT 'active'")
 	_ = db.ensureColumn("users", "last_login_at", "TEXT DEFAULT ''")
+	_ = db.ensureColumn("users", "google_id", "TEXT DEFAULT ''")
+	_ = db.ensureColumn("users", "auth_provider", "TEXT NOT NULL DEFAULT 'local'")
+	_ = db.ensureColumn("users", "avatar_url", "TEXT DEFAULT ''")
 
 	defaults := map[string]string{
 		"allow_registration":  "true",

@@ -277,6 +277,9 @@ func main() {
 		OwnerEmail:         cfg.AdminEmail,
 		OwnerAccessKey:     cfg.AdminAccessKey,
 		AdminPortalPath:    cfg.AdminPortalPath,
+		GoogleClientID:     cfg.GoogleClientID,
+		GoogleClientSecret: cfg.GoogleClientSecret,
+		GoogleRedirectURL:  cfg.GoogleRedirectURL,
 	}
 	dashH := handlers.NewDashboardHandler(database, dashTmpl, intelService, currencyService)
 	txnH := &handlers.TransactionHandler{DB: database, Templates: txnTmpl, CurrencyService: currencyService}
@@ -304,7 +307,24 @@ func main() {
 			_ = json.NewEncoder(w).Encode(map[string]string{"status": "unhealthy", "error": err.Error()})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": "pulsematrix-ai", "version": "7.0", "baseCurrency": "INR"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "service": "pulsematrix-ai", "version": "8.0", "baseCurrency": "INR"})
+	}).Methods("GET")
+
+	// PWA Manifest, Root-Scoped Service Worker & Offline Fallback
+	r.HandleFunc("/manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		http.ServeFile(w, r, "static/manifest.webmanifest")
+	}).Methods("GET")
+	r.HandleFunc("/sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Service-Worker-Allowed", "/")
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeFile(w, r, "static/sw.js")
+	}).Methods("GET")
+	r.HandleFunc("/offline.html", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		http.ServeFile(w, r, "static/offline.html")
 	}).Methods("GET")
 
 	r.PathPrefix("/static/").Handler(http.StripPrefix("/static/", http.FileServer(http.Dir("static"))))
@@ -315,6 +335,8 @@ func main() {
 	r.HandleFunc("/register", authH.ShowRegister).Methods("GET")
 	r.HandleFunc("/register", authH.Register).Methods("POST")
 	r.HandleFunc("/logout", authH.Logout).Methods("GET", "POST")
+	r.HandleFunc("/auth/google", authH.GoogleLogin).Methods("GET")
+	r.HandleFunc("/auth/google/callback", authH.GoogleCallback).Methods("GET")
 
 	// Private Owner-Only Stealth Login Gateway (configurable via ADMIN_PORTAL_PATH)
 	r.HandleFunc(cfg.AdminPortalPath, authH.ShowAdminLogin).Methods("GET")

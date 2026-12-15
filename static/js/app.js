@@ -1,8 +1,10 @@
-// PulseMatrix v7.0 — Frontend Controller
+// PulseMatrix v8.0 — Frontend & PWA Controller
 
 document.addEventListener('DOMContentLoaded', () => {
     syncStudioControls();
     initPersonalGreeting();
+    initPWA();
+    initShortcutActions();
     initCharts();
     initModalUX();
     initAutoDismissToasts();
@@ -11,6 +13,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 let currentAIParsed = null;
 let fxRatesCache = null;
+let deferredInstallPrompt = null;
 const chartInstances = [];
 
 function escapeHtml(str) {
@@ -150,6 +153,7 @@ function getCommands() {
         { label: 'Scan receipt or bank SMS', hint: 'Action', action: () => { closeCommandPalette(); openReceiptModal(); } },
         { label: 'Currency converter', hint: 'Tool', action: () => { closeCommandPalette(); openFXModal(); } },
         { label: 'Appearance & theme settings', hint: 'Settings', action: () => { closeCommandPalette(); openStudioDrawer(); } },
+        { label: 'Install PulseMatrix App', hint: 'App', action: () => { closeCommandPalette(); triggerPWAInstall(); } },
         { label: 'Export transactions CSV', hint: 'Download', action: () => window.location.href = '/transactions/export/csv' },
         { label: 'Switch currency to INR (₹)', hint: 'Currency', action: () => switchCurrencyQuick('INR') },
         { label: 'Switch currency to USD ($)', hint: 'Currency', action: () => switchCurrencyQuick('USD') },
@@ -304,7 +308,7 @@ function initModalUX() {
         if (e.key === 'Escape') {
             document.querySelectorAll('.modal-backdrop').forEach((m) => { m.style.display = 'none'; });
             closeStudioDrawer();
-            document.querySelector('.sidebar')?.classList.remove('open');
+            closeMobileSidebar();
         }
     });
 }
@@ -317,8 +321,81 @@ function initAutoDismissToasts() {
 }
 
 window.toggleMobileSidebar = function() {
-    document.querySelector('.sidebar')?.classList.toggle('open');
+    const sidebar = document.querySelector('.sidebar');
+    const backdrop = document.getElementById('sidebarBackdrop');
+    if (!sidebar) return;
+    const opening = !sidebar.classList.contains('open');
+    sidebar.classList.toggle('open', opening);
+    backdrop?.classList.toggle('open', opening);
+    document.body.style.overflow = opening ? 'hidden' : '';
 };
+
+window.closeMobileSidebar = function() {
+    document.querySelector('.sidebar')?.classList.remove('open');
+    document.getElementById('sidebarBackdrop')?.classList.remove('open');
+    document.body.style.overflow = '';
+};
+
+// ============================================================================
+// Progressive Web App (Install Prompt, iOS Guide & Service Worker)
+// ============================================================================
+function initPWA() {
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    const installBtn = document.getElementById('btnInstallApp');
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredInstallPrompt = e;
+        if (installBtn && !isStandalone) {
+            installBtn.classList.remove('hidden');
+        }
+    });
+
+    window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+        if (installBtn) installBtn.classList.add('hidden');
+    });
+
+    // On iOS Safari (which doesn't fire beforeinstallprompt), expose Install button to show 2-step guide
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
+    if (isIOS && !isStandalone && installBtn) {
+        installBtn.classList.remove('hidden');
+    }
+}
+
+window.triggerPWAInstall = async function() {
+    if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        try {
+            await deferredInstallPrompt.userChoice;
+        } catch (_) {}
+        deferredInstallPrompt = null;
+        document.getElementById('btnInstallApp')?.classList.add('hidden');
+        return;
+    }
+    const modal = document.getElementById('installGuideModal');
+    if (modal) modal.style.display = 'flex';
+};
+
+window.closeInstallGuideModal = function() {
+    const modal = document.getElementById('installGuideModal');
+    if (modal) modal.style.display = 'none';
+};
+
+function initShortcutActions() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('action') === 'add') {
+        openAddTxModal();
+        params.delete('action');
+        const cleanUrl = window.location.pathname + (params.toString() ? '?' + params.toString() : '');
+        window.history.replaceState({}, '', cleanUrl);
+    }
+}
 
 window.openReceiptModal = function() {
     const modal = document.getElementById('aiReceiptModal');

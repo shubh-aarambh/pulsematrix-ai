@@ -1,6 +1,6 @@
 /* ==========================================================================
-   PulseMatrix — Editorial Fintech Design System (v7.0)
-   Clean Neutral Surfaces • Tactile Typography • Disciplined Semantic Color
+   PulseMatrix — Editorial Fintech Design System (v8.0)
+   Clean Neutral Surfaces • Responsive Mobile PWA • Google OAuth 2.0
    ========================================================================== */
 
 :root,
@@ -2160,9 +2160,252 @@ textarea.form-control { min-height: 88px; resize: vertical; }
 .py-5 { padding-top: 2rem; padding-bottom: 2rem; }
 
 /* ==========================================================================
-   Responsive Breakpoints
+   Google OAuth, Password Toggle & Mobile Auth Polish
    ========================================================================== */
-@media (max-width: 1120px) {
+.auth-mobile-brand {
+    display: none;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    margin-bottom: 1.35rem;
+    font-size: 1.08rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+}
+
+.btn-google {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.65rem;
+    width: 100%;
+    height: 44px;
+    padding: 0 1rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.89rem;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.btn-google:hover {
+    background: var(--bg-card-hover);
+    border-color: var(--border-strong);
+}
+
+.btn-google:active { transform: translateY(0.5px); }
+
+.auth-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 1.1rem 0;
+    color: var(--text-muted);
+    font-size: 0.76rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border-subtle);
+}
+
+.password-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.password-field .form-control {
+    padding-right: 2.5rem;
+}
+
+.password-toggle {
+    position: absolute;
+    right: 0.4rem;
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.password-toggle:hover {
+    color: var(--text-primary);
+    background: var(--bg-elevated);
+}
+
+/* ==========================================================================
+   PWA Install CTA, Mobile Sidebar Backdrop & Native Bottom Navigation
+   ========================================================================== */
+.sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.56);
+    backdrop-filter: blur(3px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+    z-index: 95;
+}
+
+.sidebar-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.btn-sidebar-close {
+    display: none;
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+    align-items: center;
+    justify-content: center;
+}
+
+.install-app-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.55rem 0.75rem;
+    margin-top: 0.6rem;
+    border-radius: var(--radius-sm);
+    background: rgba(var(--accent-primary-rgb), 0.12);
+    border: 1px solid rgba(var(--accent-primary-rgb), 0.28);
+    color: var(--accent-primary);
+    font-family: inherit;
+    font-size: 0.81rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.install-app-banner:hover {
+    background: rgba(var(--accent-primary-rgb), 0.2);
+}
+
+.install-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.install-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+}
+
+.install-step-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.75rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.mobile-bottom-nav {
+    display: none;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 80;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    padding: 0.35rem 0.4rem calc(0.4rem + env(safe-area-inset-bottom, 0px)) 0.4rem;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+}
+
+.mbn-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    padding: 0.32rem 0.2rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    background: transparent;
+    border: none;
+    font-family: inherit;
+    font-size: 0.68rem;
+    font-weight: 500;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.mbn-item svg {
+    width: 20px;
+    height: 20px;
+}
+
+.mbn-item.active {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.mbn-add {
+    padding: 0;
+}
+
+.mbn-add-pill {
+    width: 44px;
+    height: 36px;
+    border-radius: 12px;
+    background: var(--btn-primary-bg);
+    color: var(--btn-primary-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: var(--shadow-sm);
+}
+
+.mbn-add-pill svg {
+    width: 19px;
+    height: 19px;
+}
+
+/* ==========================================================================
+   Responsive Breakpoints (Desktop -> Tablet -> Mobile App)
+   ========================================================================== */
+@media (max-width: 1180px) {
+    .hide-tablet { display: none; }
     .bento-span-3,
     .bento-span-4,
     .bento-span-5,
@@ -2171,22 +2414,104 @@ textarea.form-control { min-height: 88px; resize: vertical; }
     .charts-row { grid-template-columns: 1fr; }
     .auth-split { grid-template-columns: 1fr; }
     .auth-showcase { display: none; }
+    .auth-mobile-brand { display: flex; }
 }
 
 @media (max-width: 860px) {
-    .sidebar { transform: translateX(-100%); }
-    .sidebar.open { transform: translateX(0); box-shadow: var(--shadow-modal); }
+    .sidebar {
+        transform: translateX(-100%);
+        width: min(286px, 84vw);
+        padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    }
+    .sidebar.open {
+        transform: translateX(0);
+        box-shadow: var(--shadow-modal);
+    }
+    .btn-sidebar-close { display: inline-flex; }
     .main-content { margin-left: 0; }
-    .btn-mobile-menu { display: inline-flex; }
-    .topbar { padding: 0.75rem 1rem; }
+    .btn-mobile-menu { display: inline-flex; flex-shrink: 0; }
+    .mobile-bottom-nav { display: grid; }
+    .hide-mobile { display: none !important; }
+
+    .topbar {
+        padding: 0.65rem 0.9rem;
+        padding-top: calc(0.65rem + env(safe-area-inset-top, 0px));
+        flex-wrap: nowrap;
+        gap: 0.5rem;
+    }
+    .topbar-left { gap: 0.55rem; flex: 1; min-width: 0; }
+    .page-title { font-size: 0.98rem; overflow: hidden; text-overflow: ellipsis; }
     .topbar-meta { display: none; }
-    .content-body { padding: 1rem; }
+    .topbar-right { flex-wrap: nowrap; gap: 0.35rem; flex-shrink: 0; }
+    .topbar-scan-btn { width: 34px; padding: 0; }
+    .cmd-trigger-btn { width: 34px; padding: 0; justify-content: center; }
+
+    .flash-toast { margin: 0.75rem 0.9rem 0 0.9rem; }
+    .content-body {
+        padding: 0.95rem 0.9rem calc(5.2rem + env(safe-area-inset-bottom, 0px)) 0.9rem;
+    }
+
+    .greeting-headline { font-size: 1.18rem; }
+    .metrics-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .hero-sub-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+    .radar-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ai-chat-layout { min-height: calc(100dvh - 150px); }
+    .chat-bubble { max-width: 92%; }
+}
+
+@media (max-width: 640px) {
     .form-grid { grid-template-columns: 1fr; }
-    .hero-sub-metrics { grid-template-columns: 1fr; }
+    .metrics-row { grid-template-columns: 1fr; }
+    .hero-sub-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .forecast-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .radar-stats-grid { grid-template-columns: 1fr; }
+    .heatmap-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; }
+    .chart-wrapper { height: 220px; }
+
+    .action-bar { padding: 0.85rem; }
+    .filter-form { width: 100%; }
+    .search-input-group { max-width: none; min-width: 100%; }
+    .filter-form select.form-control { width: 100% !important; flex: 1; }
+    .action-buttons { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .action-buttons .btn { width: 100%; }
+
+    .data-table thead th,
+    .data-table tbody td { padding: 0.65rem 0.7rem; font-size: 0.81rem; }
+
+    .auth-panel { padding: 1.1rem; align-items: center; }
+    .auth-card { padding: 1.5rem 1.25rem; border-radius: var(--radius-md); }
+
+    /* Prevent iOS Safari zoom on input focus */
+    .form-control,
+    input[type="text"],
+    input[type="email"],
+    input[type="password"],
+    input[type="number"],
+    input[type="date"],
+    select,
+    textarea { font-size: 16px; }
+    .currency-select { font-size: 0.8rem; }
+
+    /* Native Bottom-Sheet Modals on Phones */
+    .modal-backdrop {
+        align-items: flex-end;
+        padding: 0;
+    }
+    .modal-card {
+        max-width: 100%;
+        border-radius: 18px 18px 0 0;
+        border-bottom: none;
+        max-height: 88dvh;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    .cmd-card {
+        border-radius: 18px 18px 0 0;
+    }
+    .statement-sheet { padding: 1.15rem; }
 }
 
 @media print {
-    .sidebar, .topbar, .no-print, .global-announcement { display: none !important; }
+    .sidebar, .sidebar-backdrop, .topbar, .mobile-bottom-nav, .no-print, .global-announcement { display: none !important; }
     .main-content { margin-left: 0 !important; }
     body, .card, .statement-sheet { background: #ffffff !important; color: #111827 !important; border-color: #e5e7eb !important; box-shadow: none !important; }
 }
