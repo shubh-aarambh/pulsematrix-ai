@@ -147,7 +147,7 @@ func (h *DashboardHandler) Show(w http.ResponseWriter, r *http.Request) {
 	_ = h.DB.QueryRow(`SELECT COALESCE(SUM(amount), 0) FROM split_expenses WHERE user_id = ? AND status = 'pending' AND direction = 'owed_to_me'`, userID).Scan(&owedToMe)
 	_ = h.DB.QueryRow(`SELECT COALESCE(SUM(amount), 0) FROM split_expenses WHERE user_id = ? AND status = 'pending' AND direction = 'i_owe'`, userID).Scan(&iOwe)
 
-	viewCtx["Title"] = "Command Center"
+	viewCtx["Title"] = "Overview"
 	viewCtx["ActivePage"] = "dashboard"
 	viewCtx["Health"] = health
 	viewCtx["RecentTxs"] = recentTxs

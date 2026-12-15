@@ -226,11 +226,10 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	settings := h.DB.GetSystemSettings()
 	// Always provision as standard 'user' — ONLY the owner holds admin privileges
 	res, err := h.DB.Exec(
-		`INSERT INTO users (username, email, password, role, status, preferred_currency, monthly_budget_goal) VALUES (?, ?, ?, 'user', 'active', 'INR', ?)`,
-		username, email, string(hashed), settings.DefaultBudgetGoal,
+		`INSERT INTO users (username, email, password, role, status, preferred_currency, monthly_budget_goal) VALUES (?, ?, ?, 'user', 'active', 'INR', 0)`,
+		username, email, string(hashed),
 	)
 	if err != nil {
 		http.Redirect(w, r, "/admin?error=Username+or+email+already+exists", http.StatusSeeOther)
@@ -238,7 +237,7 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newUID, _ := res.LastInsertId()
-	_ = h.DB.SeedDefaults(newUID)
+	_ = h.DB.SeedStarterCategories(newUID)
 	_, _ = h.DB.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'admin_create_user', ?)`,
 		adminID, fmt.Sprintf("Provisioned standard user account: %s (%s)", username, email),
 	)

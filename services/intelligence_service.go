@@ -46,9 +46,9 @@ func (s *IntelligenceService) ComputeFinancialHealth(userID int64) (*models.Fina
 		WHERE t.user_id = ? AND COALESCE(c.type, 'expense') = 'expense' AND t.date >= ?`, userID, startOfMonth).Scan(&monthlySpend)
 
 	var budgetGoal float64
-	err := s.db.QueryRow(`SELECT monthly_budget_goal FROM users WHERE id = ?`, userID).Scan(&budgetGoal)
-	if err != nil || budgetGoal <= 0 {
-		budgetGoal = 75000.0
+	_ = s.db.QueryRow(`SELECT monthly_budget_goal FROM users WHERE id = ?`, userID).Scan(&budgetGoal)
+	if budgetGoal < 0 {
+		budgetGoal = 0
 	}
 
 	var subSpend float64
@@ -77,46 +77,59 @@ func (s *IntelligenceService) ComputeFinancialHealth(userID int64) (*models.Fina
 		subWeight = (subSpend / monthlySpend) * 100.0
 	}
 
-	budgetUtil := (monthlySpend / budgetGoal) * 100.0
+	budgetUtil := 0.0
+	safeDailyAllowance := 0.0
+	if budgetGoal > 0 {
+		budgetUtil = (monthlySpend / budgetGoal) * 100.0
+		safeDailyAllowance = math.Max(0, (budgetGoal-monthlySpend)/float64(daysRemaining))
+	}
 	dailyBurnRate := monthlySpend / float64(dayOfMonth)
 	projectedSpend := dailyBurnRate * float64(daysInMonth)
-	safeDailyAllowance := math.Max(0, (budgetGoal-monthlySpend)/float64(daysRemaining))
+
+	isFreshAccount := monthlyIncome == 0 && monthlySpend == 0 && subSpend == 0
 
 	score := 100
-	if savingsRate < 10 {
-		score -= 25
-	} else if savingsRate < 20 {
-		score -= 15
-	} else if savingsRate < 30 {
-		score -= 5
-	}
-
-	if budgetUtil > 100 {
-		score -= 20
-	} else if budgetUtil > 85 {
-		score -= 10
-	}
-
-	score -= (anomalyCount * 5)
-
-	if subWeight > 15 {
-		score -= 10
-	}
-
-	if score > 100 {
-		score = 100
-	}
-	if score < 0 {
-		score = 0
-	}
-
 	rating := "Optimal"
-	if score < 60 {
-		rating = "Critical"
-	} else if score < 75 {
-		rating = "Caution"
-	} else if score < 90 {
-		rating = "Healthy"
+	if isFreshAccount {
+		score = 0
+		rating = "Fresh Start"
+	} else {
+		if savingsRate < 10 {
+			score -= 25
+		} else if savingsRate < 20 {
+			score -= 15
+		} else if savingsRate < 30 {
+			score -= 5
+		}
+
+		if budgetGoal > 0 {
+			if budgetUtil > 100 {
+				score -= 20
+			} else if budgetUtil > 85 {
+				score -= 10
+			}
+		}
+
+		score -= (anomalyCount * 5)
+
+		if subWeight > 15 {
+			score -= 10
+		}
+
+		if score > 100 {
+			score = 100
+		}
+		if score < 0 {
+			score = 0
+		}
+
+		if score < 60 {
+			rating = "Critical"
+		} else if score < 75 {
+			rating = "Caution"
+		} else if score < 90 {
+			rating = "Healthy"
+		}
 	}
 
 	var topCategory string
@@ -133,20 +146,30 @@ func (s *IntelligenceService) ComputeFinancialHealth(userID int64) (*models.Fina
 	}
 
 	recommendations := []string{}
-	if savingsRate < 20 {
-		recommendations = append(recommendations, fmt.Sprintf("Boost net savings rate (currently %.1f%%) with an automated monthly SIP sweep on payday.", savingsRate))
+	if isFreshAccount {
+		if budgetGoal <= 0 {
+			recommendations = append(recommendations, "Set your monthly budget target above using the slider or Account Settings.")
+		}
+		recommendations = append(recommendations, "Record your first income or expense using 'Record expense' or paste a UPI SMS in 'Scan receipt'.")
+		recommendations = append(recommendations, "Configure per-category limits in Budgets & Goals whenever you are ready.")
 	} else {
-		recommendations = append(recommendations, fmt.Sprintf("Strong savings rate of %.1f%%! Channel surplus capital into automated index fund SIPs or savings goals.", savingsRate))
-	}
+		if savingsRate < 20 {
+			recommendations = append(recommendations, fmt.Sprintf("Boost net savings rate (currently %.1f%%) with an automated monthly SIP sweep on payday.", savingsRate))
+		} else {
+			recommendations = append(recommendations, fmt.Sprintf("Strong savings rate of %.1f%%! Channel surplus capital into automated index fund SIPs or savings goals.", savingsRate))
+		}
 
-	if anomalyCount > 0 {
-		recommendations = append(recommendations, fmt.Sprintf("Review %d flagged anomaly alert(s) in Transactions to catch duplicate or surge charges.", anomalyCount))
-	}
+		if anomalyCount > 0 {
+			recommendations = append(recommendations, fmt.Sprintf("Review %d flagged anomaly alert(s) in Transactions to catch duplicate or surge charges.", anomalyCount))
+		}
 
-	if projectedSpend > budgetGoal {
-		recommendations = append(recommendations, fmt.Sprintf("At current burn pace, projected month-end spend exceeds your target. Keep discretionary spend under %.0f/day.", safeDailyAllowance))
-	} else {
-		recommendations = append(recommendations, fmt.Sprintf("Your spend velocity is well-paced with %d day(s) remaining in this cycle.", daysRemaining))
+		if budgetGoal > 0 && projectedSpend > budgetGoal {
+			recommendations = append(recommendations, fmt.Sprintf("At current burn pace, projected month-end spend exceeds your target. Keep discretionary spend under %.0f/day.", safeDailyAllowance))
+		} else if budgetGoal <= 0 {
+			recommendations = append(recommendations, "Set a monthly budget limit to unlock daily allowance and pacing alerts.")
+		} else {
+			recommendations = append(recommendations, fmt.Sprintf("Your spend velocity is well-paced with %d day(s) remaining in this cycle.", daysRemaining))
+		}
 	}
 
 	return &models.FinancialHealth{
@@ -272,10 +295,12 @@ func (s *IntelligenceService) FetchMonthlyTrends(userID int64) ([]models.Monthly
 	firstOfCurrentMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 
 	var budgetGoal float64
-	if err := s.db.QueryRow(`SELECT monthly_budget_goal FROM users WHERE id = ?`, userID).Scan(&budgetGoal); err != nil || budgetGoal <= 0 {
-		budgetGoal = 75000.0
+	_ = s.db.QueryRow(`SELECT monthly_budget_goal FROM users WHERE id = ?`, userID).Scan(&budgetGoal)
+	if budgetGoal < 0 {
+		budgetGoal = 0
 	}
 
+	hasAnyData := false
 	for i := 5; i >= 0; i-- {
 		monthDate := firstOfCurrentMonth.AddDate(0, -i, 0)
 		monthStr := monthDate.Format("2006-01")
@@ -294,6 +319,10 @@ func (s *IntelligenceService) FetchMonthlyTrends(userID int64) ([]models.Monthly
 			LEFT JOIN categories c ON t.category_id = c.id
 			WHERE t.user_id = ? AND COALESCE(c.type, 'expense') = 'expense' AND strftime('%Y-%m', t.date) = ?`, userID, monthStr).Scan(&exp)
 
+		if inc > 0 || exp > 0 {
+			hasAnyData = true
+		}
+
 		trends = append(trends, models.MonthlyTrend{
 			Month:      monthLabel,
 			Income:     inc,
@@ -303,5 +332,8 @@ func (s *IntelligenceService) FetchMonthlyTrends(userID int64) ([]models.Monthly
 		})
 	}
 
+	if !hasAnyData {
+		return []models.MonthlyTrend{}, nil
+	}
 	return trends, nil
 }

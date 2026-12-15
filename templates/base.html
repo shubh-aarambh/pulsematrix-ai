@@ -500,14 +500,18 @@
                     </div>
                     <div class="form-group">
                         <label>Monthly Budget Target (Base ₹ INR)</label>
-                        <input type="number" step="1000" name="monthlyBudgetGoal" class="form-control" value="{{if .User}}{{printf "%.0f" .User.MonthlyBudgetGoal}}{{else}}75000{{end}}">
+                        <input type="number" step="500" min="0" name="monthlyBudgetGoal" class="form-control" value="{{if .User}}{{printf "%.0f" .User.MonthlyBudgetGoal}}{{else}}0{{end}}">
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" onclick="toggleSettingsModal(); openStudioDrawer();">Appearance</button>
-                    <button type="submit" class="btn btn-primary">Save changes</button>
+                <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="if(confirm('Clear all transactions, subscriptions, goals, shared bills, net worth, and budgets back to ₹0?')) document.getElementById('resetWorkspaceForm').submit();">Reset to ₹0</button>
+                    <div style="display:flex; gap:0.45rem;">
+                        <button type="button" class="btn btn-secondary" onclick="toggleSettingsModal(); openStudioDrawer();">Appearance</button>
+                        <button type="submit" class="btn btn-primary">Save changes</button>
+                    </div>
                 </div>
             </form>
+            <form id="resetWorkspaceForm" action="/settings/reset-workspace" method="POST" style="display:none;"></form>
         </div>
     </div>
 

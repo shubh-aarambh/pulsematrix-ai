@@ -12,7 +12,7 @@
         </a>
         <a href="/splits" class="quick-chip">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>
-            <span>Shared: {{dispMoneySigned .NetSplitBalance .DisplayRate .CurrencySymbol}}</span>
+            <span>Shared: {{if eq .NetSplitBalance 0.0}}{{dispMoney 0 .DisplayRate .CurrencySymbol}}{{else}}{{dispMoneySigned .NetSplitBalance .DisplayRate .CurrencySymbol}}{{end}}</span>
         </a>
         <a href="/report" class="quick-chip">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
@@ -27,8 +27,8 @@
         <div class="card-header-flex" style="margin-bottom:0;">
             <div>
                 <span class="card-label">Net monthly cashflow ({{.CurrencyCode}})</span>
-                <div class="hero-balance {{if ge .Health.NetSavings 0.0}}text-success{{else}}text-danger{{end}}">
-                    {{dispMoneySigned .Health.NetSavings .DisplayRate .CurrencySymbol}}
+                <div class="hero-balance {{if gt .Health.NetSavings 0.0}}text-success{{else if lt .Health.NetSavings 0.0}}text-danger{{end}}">
+                    {{if eq .Health.NetSavings 0.0}}{{dispMoney 0 .DisplayRate .CurrencySymbol}}{{else}}{{dispMoneySigned .Health.NetSavings .DisplayRate .CurrencySymbol}}{{end}}
                 </div>
             </div>
             <span class="badge badge-ghost">{{.CurrencyCode}}</span>
@@ -53,20 +53,20 @@
     <div class="card metric-card bento-span-3">
         <div class="card-header-flex" style="margin-bottom:0.2rem;">
             <span class="card-label" style="margin-bottom:0;">Health score</span>
-            <span class="badge badge-{{if eq .Health.Rating "Optimal"}}success{{else if eq .Health.Rating "Healthy"}}primary{{else}}warning{{end}}">{{.Health.Rating}}</span>
+            <span class="badge badge-{{if eq .Health.Rating "Optimal"}}success{{else if eq .Health.Rating "Healthy"}}primary{{else if eq .Health.Rating "Fresh Start"}}ghost{{else}}warning{{end}}">{{.Health.Rating}}</span>
         </div>
         <div class="health-display">
             <div class="health-score-ring">
                 <svg viewBox="0 0 36 36" class="circular-chart">
                     <path class="circle-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
                     <path class="circle" stroke-dasharray="{{.Health.Score}}, 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                    <text x="18" y="20.35" class="percentage">{{.Health.Score}}</text>
+                    <text x="18" y="20.35" class="percentage">{{if eq .Health.Rating "Fresh Start"}}—{{else}}{{.Health.Score}}{{end}}</text>
                 </svg>
             </div>
             <div class="health-meta">
                 <div class="meta-item">
                     <span class="meta-label">Savings rate</span>
-                    <span class="meta-value {{if ge .Health.SavingsRate 0.0}}text-success{{else}}text-danger{{end}}">{{if ge .Health.SavingsRate 0.0}}+{{end}}{{.Health.SavingsRate}}%</span>
+                    <span class="meta-value {{if gt .Health.SavingsRate 0.0}}text-success{{else if lt .Health.SavingsRate 0.0}}text-danger{{end}}">{{if gt .Health.SavingsRate 0.0}}+{{end}}{{.Health.SavingsRate}}%</span>
                 </div>
                 <div class="meta-item">
                     <span class="meta-label">Top category</span>
@@ -79,7 +79,11 @@
     <div class="card metric-card bento-span-4">
         <div class="card-header-flex" style="margin-bottom:0.15rem;">
             <span class="card-label" style="margin-bottom:0;">Monthly budget</span>
-            <span class="badge {{if gt .Health.BudgetUtilization 100.0}}badge-danger{{else if gt .Health.BudgetUtilization 80.0}}badge-warning{{else}}badge-primary{{end}}">{{.Health.BudgetUtilization}}% used</span>
+            {{if le .User.MonthlyBudgetGoal 0.0}}
+            <span class="badge badge-ghost" id="budgetStatusBadge">Not set</span>
+            {{else}}
+            <span class="badge {{if gt .Health.BudgetUtilization 100.0}}badge-danger{{else if gt .Health.BudgetUtilization 80.0}}badge-warning{{else}}badge-primary{{end}}" id="budgetStatusBadge">{{.Health.BudgetUtilization}}% used</span>
+            {{end}}
         </div>
         <div class="metric-value">{{dispMoney .Health.MonthlySpend .DisplayRate .CurrencySymbol}}</div>
         <div class="progress-container">
@@ -87,17 +91,17 @@
                 <div class="progress-bar-fill {{if gt .Health.BudgetUtilization 100.0}}fill-rose{{else if gt .Health.BudgetUtilization 80.0}}fill-amber{{end}}" id="dashboardProgressBar" {{safeWidthStyle .Health.BudgetUtilization}}></div>
             </div>
             <div class="progress-labels">
-                <span>Limit: <span id="lblBudgetGoal">{{dispWhole .User.MonthlyBudgetGoal .DisplayRate .CurrencySymbol}}</span></span>
+                <span>Limit: <span id="lblBudgetGoal">{{if le .User.MonthlyBudgetGoal 0.0}}Not set{{else}}{{dispWhole .User.MonthlyBudgetGoal .DisplayRate .CurrencySymbol}}{{end}}</span></span>
                 <span id="lblBudgetUtil">{{.Health.BudgetUtilization}}%</span>
             </div>
         </div>
         <form action="/settings/update" method="POST" class="range-slider-container">
             <div class="range-slider-label">
-                <span>Adjust monthly limit (₹ INR)</span>
+                <span>Set monthly limit (₹ INR)</span>
                 <span class="range-slider-value" id="valSliderDisplay">₹{{printf "%.0f" .User.MonthlyBudgetGoal}}</span>
             </div>
             <div class="slider-action-row">
-                <input type="range" name="monthlyBudgetGoal" id="dashBudgetSlider" min="10000" max="300000" step="2500" value="{{printf "%.0f" .User.MonthlyBudgetGoal}}" oninput="updateLiveBudgetSlider(this.value, {{.Health.MonthlySpend}}, {{.DisplayRate}}, '{{.CurrencySymbol}}')">
+                <input type="range" name="monthlyBudgetGoal" id="dashBudgetSlider" min="0" max="300000" step="2500" value="{{printf "%.0f" .User.MonthlyBudgetGoal}}" oninput="updateLiveBudgetSlider(this.value, {{.Health.MonthlySpend}}, {{.DisplayRate}}, '{{.CurrencySymbol}}')">
                 <button type="submit" id="btnSaveBudgetGoal" class="btn btn-sm btn-primary hidden">Save</button>
             </div>
         </form>
@@ -304,12 +308,12 @@
 
 <script>
 function updateLiveBudgetSlider(valINR, monthlySpendINR, rate, sym) {
-    const goalINR = parseFloat(valINR) || 75000;
+    const goalINR = parseFloat(valINR) || 0;
     const dispGoal = Math.round(goalINR * (rate || 1));
-    document.getElementById('lblBudgetGoal').innerText = sym + dispGoal.toLocaleString();
+    document.getElementById('lblBudgetGoal').innerText = goalINR <= 0 ? 'Not set' : (sym + dispGoal.toLocaleString());
     document.getElementById('valSliderDisplay').innerText = '₹' + Math.round(goalINR).toLocaleString('en-IN');
 
-    const util = ((monthlySpendINR / goalINR) * 100).toFixed(1);
+    const util = goalINR > 0 ? ((monthlySpendINR / goalINR) * 100).toFixed(1) : '0';
     document.getElementById('lblBudgetUtil').innerText = util + '%';
     document.getElementById('dashboardProgressBar').style.width = Math.min(parseFloat(util), 100) + '%';
 

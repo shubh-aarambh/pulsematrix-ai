@@ -284,6 +284,48 @@ func (db *DB) SetSystemSetting(key, value string) error {
 	return err
 }
 
+// SeedStarterCategories creates clean default categories with ₹0 limits and zero sample balances.
+func (db *DB) SeedStarterCategories(userID int64) error {
+	categories := []struct {
+		name, icon, color, typ string
+	}{
+		{"Salary & Income", "💰", "#22c55e", "income"},
+		{"Housing & Utilities", "🏠", "#3b82f6", "expense"},
+		{"Food & Dining", "🍜", "#f59e0b", "expense"},
+		{"Technology & Cloud", "💻", "#06b6d4", "expense"},
+		{"Travel & Transport", "✈️", "#6366f1", "expense"},
+		{"Shopping & Retail", "🛍️", "#ec4899", "expense"},
+		{"Subscriptions & SaaS", "🎬", "#eab308", "expense"},
+		{"Health & Wellness", "🩺", "#14b8a6", "expense"},
+		{"Investments & SIP", "📈", "#10b981", "investment"},
+		{"Miscellaneous", "📦", "#64748b", "expense"},
+	}
+
+	for _, c := range categories {
+		_, err := db.Exec(
+			`INSERT OR IGNORE INTO categories(user_id, name, icon, color, type, monthly_limit) VALUES(?,?,?,?,?,0)`,
+			userID, c.name, c.icon, c.color, c.typ,
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ResetUserWorkspace clears all ledger entries, budgets, subscriptions, goals, splits, and net worth back to ₹0.
+func (db *DB) ResetUserWorkspace(userID int64) error {
+	tables := []string{"transactions", "subscriptions", "savings_goals", "split_expenses", "net_worth_items"}
+	for _, tbl := range tables {
+		if _, err := db.Exec(fmt.Sprintf(`DELETE FROM %s WHERE user_id = ?`, tbl), userID); err != nil {
+			return err
+		}
+	}
+	_, _ = db.Exec(`UPDATE categories SET monthly_limit = 0 WHERE user_id = ?`, userID)
+	_, _ = db.Exec(`UPDATE users SET monthly_budget_goal = 0 WHERE id = ?`, userID)
+	return db.SeedStarterCategories(userID)
+}
+
 // SeedDefaults creates INR-native default categories, transactions, subscriptions, goals, splits, and net worth items.
 func (db *DB) SeedDefaults(userID int64) error {
 	categories := []struct {

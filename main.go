@@ -408,6 +408,7 @@ func main() {
 	authed.HandleFunc("/bank-sync", bankH.Show).Methods("GET")
 	authed.HandleFunc("/settings/update", authH.UpdateSettings).Methods("POST")
 	authed.HandleFunc("/settings/currency", authH.SwitchCurrency).Methods("POST")
+	authed.HandleFunc("/settings/reset-workspace", authH.ResetWorkspace).Methods("POST")
 
 	authed.HandleFunc("/api/ai/parse-receipt", aiH.ParseReceiptAPI).Methods("POST")
 	authed.HandleFunc("/api/ai/advisor", aiH.AdvisorChatAPI).Methods("POST")

@@ -325,8 +325,8 @@ func (h *AuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Request) {
 
 		res, insErr := h.DB.Exec(
 			`INSERT INTO users (username, email, password, role, status, preferred_currency, monthly_budget_goal, last_login_at, google_id, auth_provider, avatar_url)
-			 VALUES (?, ?, ?, 'user', 'active', 'INR', ?, ?, ?, 'google', ?)`,
-			username, email, string(hashed), settings.DefaultBudgetGoal, nowStr, profile.Sub, profile.Picture,
+			 VALUES (?, ?, ?, 'user', 'active', 'INR', 0, ?, ?, 'google', ?)`,
+			username, email, string(hashed), nowStr, profile.Sub, profile.Picture,
 		)
 		if insErr != nil {
 			http.Redirect(w, r, "/login?error="+url.QueryEscape("Could not create account with Google."), http.StatusSeeOther)
@@ -334,7 +334,7 @@ func (h *AuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 		userID, _ = res.LastInsertId()
 		role = "user"
-		_ = h.DB.SeedDefaults(userID)
+		_ = h.DB.SeedStarterCategories(userID)
 		_, _ = h.DB.Exec(
 			`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'google_oauth_registered', ?)`,
 			userID, fmt.Sprintf("New user %s (%s) created via Google", username, email),
@@ -507,8 +507,8 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 	nowStr := time.Now().Format("2006-01-02 15:04")
 	res, err := h.DB.Exec(
-		`INSERT INTO users (username, email, password, role, status, preferred_currency, monthly_budget_goal, last_login_at, auth_provider) VALUES (?, ?, ?, 'user', 'active', 'INR', ?, ?, 'local')`,
-		username, email, string(hashed), settings.DefaultBudgetGoal, nowStr,
+		`INSERT INTO users (username, email, password, role, status, preferred_currency, monthly_budget_goal, last_login_at, auth_provider) VALUES (?, ?, ?, 'user', 'active', 'INR', 0, ?, 'local')`,
+		username, email, string(hashed), nowStr,
 	)
 	if err != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -523,7 +523,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID, _ := res.LastInsertId()
-	_ = h.DB.SeedDefaults(userID)
+	_ = h.DB.SeedStarterCategories(userID)
 	_, _ = h.DB.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'user_registered', ?)`, userID, fmt.Sprintf("New user %s (%s) registered", username, email))
 
 	if err := h.issueSessionCookie(w, r, userID, username, "user"); err != nil {
@@ -560,12 +560,22 @@ func (h *AuthHandler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		_, _ = h.DB.Exec(`UPDATE users SET preferred_currency = ? WHERE id = ?`, currency, userID)
 	}
 	if budgetStr != "" {
-		if goal, err := strconv.ParseFloat(budgetStr, 64); err == nil && goal > 0 {
+		if goal, err := strconv.ParseFloat(budgetStr, 64); err == nil && goal >= 0 {
 			_, _ = h.DB.Exec(`UPDATE users SET monthly_budget_goal = ? WHERE id = ?`, goal, userID)
 		}
 	}
 
 	http.Redirect(w, r, "/?success=Account+settings+updated", http.StatusSeeOther)
+}
+
+func (h *AuthHandler) ResetWorkspace(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(middleware.UserIDKey).(int64)
+	if err := h.DB.ResetUserWorkspace(userID); err != nil {
+		http.Redirect(w, r, "/?error=Could+not+reset+workspace", http.StatusSeeOther)
+		return
+	}
+	_, _ = h.DB.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'workspace_reset', 'User reset workspace balances and entries to zero')`, userID)
+	http.Redirect(w, r, "/?success=Workspace+reset+to+%E2%82%B90", http.StatusSeeOther)
 }
 
 func (h *AuthHandler) SwitchCurrency(w http.ResponseWriter, r *http.Request) {
