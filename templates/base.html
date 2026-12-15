@@ -515,14 +515,24 @@
         </div>
     </div>
 
+    <div id="pm-runtime-config" hidden
+         data-is-admin="{{if .IsAdmin}}true{{else}}false{{end}}"
+         data-user="{{.Username}}"
+         data-currency-code="{{.CurrencyCode}}"
+         data-currency-symbol="{{.CurrencySymbol}}"
+         data-currency-rate="{{.DisplayRate}}"></div>
     <script>
-        window.__PM_IS_ADMIN = {{if .IsAdmin}}true{{else}}false{{end}};
-        window.__PM_USER = "{{.Username}}";
-        window.__PM_CURRENCY = {
-            code: "{{.CurrencyCode}}",
-            symbol: "{{.CurrencySymbol}}",
-            rate: {{.DisplayRate}}
-        };
+        (function() {
+            var cfg = document.getElementById('pm-runtime-config');
+            if (!cfg) return;
+            window.__PM_IS_ADMIN = cfg.dataset.isAdmin === 'true';
+            window.__PM_USER = cfg.dataset.user || '';
+            window.__PM_CURRENCY = {
+                code: cfg.dataset.currencyCode || 'INR',
+                symbol: cfg.dataset.currencySymbol || '₹',
+                rate: parseFloat(cfg.dataset.currencyRate) || 1
+            };
+        })();
     </script>
     <script src="/static/js/app.js?v=8"></script>
 </body>
