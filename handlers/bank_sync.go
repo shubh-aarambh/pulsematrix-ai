@@ -145,6 +145,20 @@ func (h *BankSyncHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/bank-sync?success=Personal+webhook+API+token+rotated", http.StatusSeeOther)
 }
 
+// GetWebhookTokenAPI returns the authenticated user's personal UPI/SMS webhook token (used by the Android app to auto-link after login).
+func (h *BankSyncHandler) GetWebhookTokenAPI(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(middleware.UserIDKey).(int64)
+	token, err := h.DB.EnsureUserWebhookToken(userID)
+	if err != nil {
+		WriteJSONError(w, http.StatusInternalServerError, "Failed to retrieve webhook token")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"token": token,
+	})
+}
+
 func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(middleware.UserIDKey).(int64)
 	username, _ := r.Context().Value(middleware.UsernameKey).(string)

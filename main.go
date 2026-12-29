@@ -420,6 +420,7 @@ func main() {
 	authed.HandleFunc("/ai-advisor", aiH.ShowAdvisor).Methods("GET")
 	authed.HandleFunc("/bank-sync", bankH.Show).Methods("GET")
 	authed.HandleFunc("/bank-sync/rotate-token", bankH.RotateToken).Methods("POST")
+	authed.HandleFunc("/api/user/webhook-token", bankH.GetWebhookTokenAPI).Methods("GET")
 	authed.HandleFunc("/settings/update", authH.UpdateSettings).Methods("POST")
 	authed.HandleFunc("/settings/currency", authH.SwitchCurrency).Methods("POST")
 	authed.HandleFunc("/settings/reset-workspace", authH.ResetWorkspace).Methods("POST")
