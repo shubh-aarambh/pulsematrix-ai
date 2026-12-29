@@ -334,14 +334,14 @@ func (db *DB) EnsureOwnerAccount(username, email, password string) error {
 
 	res, err := db.Exec(`
 		INSERT INTO users (username, email, password, role, status, preferred_currency, monthly_budget_goal)
-		VALUES (?, ?, ?, 'admin', 'active', 'INR', 85000.0)`,
+		VALUES (?, ?, ?, 'admin', 'active', 'INR', 0.0)`,
 		username, email, string(hashed),
 	)
 	if err != nil {
 		return err
 	}
 	if adminID, err := res.LastInsertId(); err == nil && adminID > 0 {
-		_ = db.SeedDefaults(adminID)
+		_ = db.SeedStarterCategories(adminID)
 		_, _ = db.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'owner_bootstrap', 'Owner administrator initialized')`, adminID)
 	}
 	return nil
