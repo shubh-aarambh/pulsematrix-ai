@@ -1,7 +1,9 @@
 package db
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"fmt"
@@ -221,19 +223,34 @@ func generateWebhookToken() (string, error) {
 	return "pm_" + hex.EncodeToString(b), nil
 }
 
-// EnsureUserWebhookToken returns the user's personal webhook API token, creating one if unset.
-func (db *DB) EnsureUserWebhookToken(userID int64) (string, error) {
-	var token string
-	if err := db.QueryRow(`SELECT COALESCE(webhook_token, '') FROM users WHERE id = ?`, userID).Scan(&token); err != nil {
+// DeterministicWebhookToken derives a stable, unguessable per-user token from the server secret + user email
+// so tokens survive ephemeral container restarts (e.g. Render free tier).
+func DeterministicWebhookToken(email, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("pulsematrix-webhook-v1:" + strings.ToLower(strings.TrimSpace(email))))
+	sum := mac.Sum(nil)
+	return "pm_" + hex.EncodeToString(sum[:16])
+}
+
+// EnsureUserWebhookToken returns the user's personal webhook API token, deriving a deterministic one if unset.
+func (db *DB) EnsureUserWebhookToken(userID int64, secret string) (string, error) {
+	var token, email string
+	if err := db.QueryRow(`SELECT COALESCE(webhook_token, ''), COALESCE(email, '') FROM users WHERE id = ?`, userID).Scan(&token, &email); err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(token) != "" {
 		return token, nil
 	}
+	if strings.TrimSpace(secret) != "" && strings.TrimSpace(email) != "" {
+		det := DeterministicWebhookToken(email, secret)
+		if _, err := db.Exec(`UPDATE users SET webhook_token = ? WHERE id = ?`, det, userID); err == nil {
+			return det, nil
+		}
+	}
 	return db.RotateUserWebhookToken(userID)
 }
 
-// RotateUserWebhookToken generates and stores a fresh personal webhook API token for a user.
+// RotateUserWebhookToken generates and stores a fresh random personal webhook API token for a user.
 func (db *DB) RotateUserWebhookToken(userID int64) (string, error) {
 	token, err := generateWebhookToken()
 	if err != nil {
@@ -246,17 +263,37 @@ func (db *DB) RotateUserWebhookToken(userID int64) (string, error) {
 }
 
 // GetUserIDByWebhookToken resolves an active user ID from their personal webhook API token.
-func (db *DB) GetUserIDByWebhookToken(token string) (int64, error) {
+// If not yet stored in DB (e.g. after an ephemeral container restart), falls back to matching deterministic tokens.
+func (db *DB) GetUserIDByWebhookToken(token, secret string) (int64, error) {
 	t := strings.TrimSpace(token)
 	if t == "" {
 		return 0, fmt.Errorf("empty token")
 	}
 	var userID int64
 	err := db.QueryRow(`SELECT id FROM users WHERE webhook_token = ? AND status = 'active' LIMIT 1`, t).Scan(&userID)
-	if err != nil {
-		return 0, err
+	if err == nil && userID > 0 {
+		return userID, nil
 	}
-	return userID, nil
+
+	// Fallback: check deterministic token for any active user whose webhook_token is currently unset
+	if strings.TrimSpace(secret) != "" {
+		rows, qErr := db.Query(`SELECT id, email FROM users WHERE status = 'active' AND COALESCE(webhook_token, '') = ''`)
+		if qErr == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var id int64
+				var email string
+				if rows.Scan(&id, &email) == nil && email != "" {
+					if hmac.Equal([]byte(t), []byte(DeterministicWebhookToken(email, secret))) {
+						_, _ = db.Exec(`UPDATE users SET webhook_token = ? WHERE id = ?`, t, id)
+						return id, nil
+					}
+				}
+			}
+		}
+	}
+
+	return 0, fmt.Errorf("invalid webhook token")
 }
 
 // EnsureOwnerAccount guarantees the single Owner Admin account exists and matches configured credentials.

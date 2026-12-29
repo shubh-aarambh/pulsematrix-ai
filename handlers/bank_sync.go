@@ -70,7 +70,7 @@ func (h *BankSyncHandler) readAndVerifyWebhook(w http.ResponseWriter, r *http.Re
 
 	var tokenUserID int64
 	if tok := extractWebhookToken(r); tok != "" {
-		uid, err := h.DB.GetUserIDByWebhookToken(tok)
+		uid, err := h.DB.GetUserIDByWebhookToken(tok, h.JWTSecret)
 		if err != nil || uid <= 0 {
 			WriteJSONError(w, http.StatusUnauthorized, "Invalid or revoked webhook API token")
 			return nil, "", 0, false
@@ -148,7 +148,7 @@ func (h *BankSyncHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 // GetWebhookTokenAPI returns the authenticated user's personal UPI/SMS webhook token (used by the Android app to auto-link after login).
 func (h *BankSyncHandler) GetWebhookTokenAPI(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(middleware.UserIDKey).(int64)
-	token, err := h.DB.EnsureUserWebhookToken(userID)
+	token, err := h.DB.EnsureUserWebhookToken(userID, h.JWTSecret)
 	if err != nil {
 		WriteJSONError(w, http.StatusInternalServerError, "Failed to retrieve webhook token")
 		return
@@ -189,7 +189,7 @@ func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	webhookToken, _ := h.DB.EnsureUserWebhookToken(userID)
+	webhookToken, _ := h.DB.EnsureUserWebhookToken(userID, h.JWTSecret)
 
 	viewCtx["Title"] = "UPI & Webhook Integrations"
 	viewCtx["ActivePage"] = "bank-sync"
