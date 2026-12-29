@@ -84,7 +84,7 @@ func (h *TransactionHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	viewCtx["Title"] = "Ledger & Transactions - PulseMatrix AI"
+	viewCtx["Title"] = "Ledger"
 	viewCtx["ActivePage"] = "transactions"
 	viewCtx["Transactions"] = transactions
 	viewCtx["TxCount"] = len(transactions)

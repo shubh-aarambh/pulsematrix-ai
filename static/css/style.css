@@ -2472,8 +2472,13 @@ textarea.form-control { min-height: 88px; resize: vertical; }
     .filter-form { width: 100%; }
     .search-input-group { max-width: none; min-width: 100%; }
     .filter-form select.form-control { width: 100% !important; flex: 1; }
-    .action-buttons { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .action-buttons .btn { width: 100%; }
+    .action-buttons { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
+    .action-buttons .btn { width: 100%; justify-content: center; }
+    .action-buttons .btn-primary-sm { grid-column: 1 / -1; }
+
+    .charts-row { flex-direction: column; }
+    .code-copy-row { flex-wrap: wrap; }
+    .code-copy-row code { word-break: break-all; font-size: 0.78rem; }
 
     .data-table thead th,
     .data-table tbody td { padding: 0.65rem 0.7rem; font-size: 0.81rem; }
@@ -2508,6 +2513,108 @@ textarea.form-control { min-height: 88px; resize: vertical; }
         border-radius: 18px 18px 0 0;
     }
     .statement-sheet { padding: 1.15rem; }
+}
+
+/* Mobile-First Native Ledger Cards */
+.tx-mobile-list { display: none; }
+
+@media (max-width: 768px) {
+    html, body, .main-content, .content-body {
+        overflow-x: hidden;
+        max-width: 100vw;
+    }
+    .tx-desktop-table { display: none; }
+    .tx-mobile-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.7rem;
+    }
+    .tx-mobile-card {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: 14px;
+        padding: 0.9rem 0.95rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+    .tx-mobile-card-warning {
+        border-color: rgba(245, 158, 11, 0.45);
+        background: linear-gradient(180deg, rgba(245, 158, 11, 0.06), var(--bg-surface));
+    }
+    .tx-mc-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.75rem;
+    }
+    .tx-mc-title-wrap { min-width: 0; flex: 1; }
+    .tx-mc-vendor {
+        font-weight: 600;
+        font-size: 0.96rem;
+        color: var(--text-primary);
+        word-break: break-word;
+    }
+    .tx-mc-date {
+        font-size: 0.74rem;
+        color: var(--text-muted);
+        margin-top: 2px;
+    }
+    .tx-mc-amount {
+        font-weight: 700;
+        font-size: 1rem;
+        color: var(--text-primary);
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+    .tx-mc-desc {
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        line-height: 1.35;
+        word-break: break-word;
+    }
+    .tx-mc-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        align-items: center;
+    }
+    .tx-mc-anomaly {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+        padding-top: 0.15rem;
+    }
+    .tx-mc-anomaly .badge {
+        white-space: normal;
+        text-align: left;
+        line-height: 1.3;
+    }
+    .tx-mc-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.5rem;
+        margin-top: 0.25rem;
+        padding-top: 0.6rem;
+        border-top: 1px solid var(--border-subtle);
+    }
+    .tx-mc-del-form { width: 100%; display: block; }
+    .tx-mc-btn {
+        width: 100%;
+        justify-content: center;
+        padding: 0.5rem 0.75rem;
+        font-size: 0.82rem;
+        border-radius: 9px;
+    }
+    .tx-mc-btn-danger {
+        background: rgba(239, 68, 68, 0.12);
+        color: #f87171;
+        border: 1px solid rgba(239, 68, 68, 0.3);
+    }
+    .tx-mc-btn-danger:active {
+        background: rgba(239, 68, 68, 0.22);
+    }
 }
 
 @media print {

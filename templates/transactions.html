@@ -51,8 +51,8 @@
         </div>
     </div>
 
-    <!-- Ledger Table -->
-    <div class="card p-0">
+    <!-- Desktop Ledger Table -->
+    <div class="card p-0 tx-desktop-table">
         <div class="table-responsive">
             <table class="data-table">
                 <thead>
@@ -124,6 +124,59 @@
                 </tbody>
             </table>
         </div>
+    </div>
+
+    <!-- Mobile-First Native Transaction Cards (shown on <= 768px) -->
+    <div class="tx-mobile-list">
+        {{range .Transactions}}
+        <div class="tx-mobile-card {{if .IsAnomaly}}tx-mobile-card-warning{{end}}">
+            <div class="tx-mc-top">
+                <div class="tx-mc-title-wrap">
+                    <div class="tx-mc-vendor">{{.Vendor}}</div>
+                    <div class="tx-mc-date font-mono">{{formatDate .Date}}</div>
+                </div>
+                <div class="tx-mc-amount font-mono">{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}</div>
+            </div>
+
+            {{if .Description}}
+            <div class="tx-mc-desc">{{.Description}}</div>
+            {{end}}
+
+            <div class="tx-mc-tags">
+                <span class="cat-pill" {{safeBorderStyle .CategoryColor}}>{{.CategoryName}}</span>
+                <span class="badge badge-ghost">{{.PaymentMethod}}</span>
+            </div>
+
+            {{if .IsAnomaly}}
+            <div class="tx-mc-anomaly">
+                <span class="badge badge-warning">{{.AnomalyReason}}</span>
+                <form action="/transactions/resolve-anomaly" method="POST" style="display:inline;">
+                    <input type="hidden" name="id" value="{{.ID}}">
+                    <button type="submit" class="btn-resolve-chip">Mark safe</button>
+                </form>
+            </div>
+            {{end}}
+
+            <div class="tx-mc-actions">
+                <button type="button" class="btn btn-sm btn-secondary tx-mc-btn"
+                    data-id="{{.ID}}"
+                    data-vendor="{{.Vendor}}"
+                    data-amount="{{printf "%.2f" .OriginalAmount}}"
+                    data-currency="{{.OriginalCurrency}}"
+                    data-category-id="{{derefInt64 .CategoryID}}"
+                    data-date="{{.Date}}"
+                    data-method="{{.PaymentMethod}}"
+                    data-description="{{.Description}}"
+                    onclick="openEditTxModal(this)">Edit</button>
+                <form action="/transactions/delete" method="POST" class="tx-mc-del-form" onsubmit="return confirm('Delete this transaction?');">
+                    <input type="hidden" name="id" value="{{.ID}}">
+                    <button type="submit" class="btn btn-sm tx-mc-btn tx-mc-btn-danger">Delete</button>
+                </form>
+            </div>
+        </div>
+        {{else}}
+        <div class="card text-center py-5 text-muted">No transactions match the current filter.</div>
+        {{end}}
     </div>
 </div>
 
