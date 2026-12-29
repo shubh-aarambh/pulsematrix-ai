@@ -67,7 +67,7 @@
                             <input type="number" step="500" min="0" name="value" class="form-control form-control-sm" value="{{printf "%.0f" .Value}}">
                             <button type="submit" class="btn btn-sm btn-secondary">Update</button>
                         </form>
-                        <form action="/networth/delete" method="POST" onsubmit="return confirm('Remove this asset?');">
+                        <form action="/networth/delete" method="POST" onsubmit="return pmConfirmForm(event, this, 'Remove Asset', 'Remove this asset from your net worth?', 'Remove');">
                             <input type="hidden" name="id" value="{{.ID}}">
                             <button type="submit" class="btn-icon-danger" title="Remove" aria-label="Remove">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>
@@ -106,7 +106,7 @@
                             <input type="number" step="500" min="0" name="value" class="form-control form-control-sm" value="{{printf "%.0f" .Value}}">
                             <button type="submit" class="btn btn-sm btn-secondary">Update</button>
                         </form>
-                        <form action="/networth/delete" method="POST" onsubmit="return confirm('Remove this liability?');">
+                        <form action="/networth/delete" method="POST" onsubmit="return pmConfirmForm(event, this, 'Remove Liability', 'Remove this liability from your net worth?', 'Remove');">
                             <input type="hidden" name="id" value="{{.ID}}">
                             <button type="submit" class="btn-icon-danger" title="Remove" aria-label="Remove">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>

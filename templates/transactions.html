@@ -107,7 +107,7 @@
                                     data-method="{{.PaymentMethod}}"
                                     data-description="{{.Description}}"
                                     onclick="openEditTxModal(this)">Edit</button>
-                                <form action="/transactions/delete" method="POST" style="display:inline;" onsubmit="return confirm('Delete this transaction?');">
+                                <form action="/transactions/delete" method="POST" style="display:inline;" onsubmit="return pmConfirmForm(event, this, 'Delete Transaction', 'Remove this transaction from your ledger? This cannot be undone.', 'Delete');">
                                     <input type="hidden" name="id" value="{{.ID}}">
                                     <button type="submit" class="btn-icon-danger" title="Delete" aria-label="Delete">
                                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>
@@ -168,7 +168,7 @@
                     data-method="{{.PaymentMethod}}"
                     data-description="{{.Description}}"
                     onclick="openEditTxModal(this)">Edit</button>
-                <form action="/transactions/delete" method="POST" class="tx-mc-del-form" onsubmit="return confirm('Delete this transaction?');">
+                <form action="/transactions/delete" method="POST" class="tx-mc-del-form" onsubmit="return pmConfirmForm(event, this, 'Delete Transaction', 'Remove this transaction from your ledger? This cannot be undone.', 'Delete');">
                     <input type="hidden" name="id" value="{{.ID}}">
                     <button type="submit" class="btn btn-sm tx-mc-btn tx-mc-btn-danger">Delete</button>
                 </form>

@@ -151,7 +151,7 @@
                                     <input type="hidden" name="id" value="{{.ID}}">
                                     <button type="submit" class="btn btn-sm {{if eq .Status "active"}}btn-outline-danger{{else}}btn-success{{end}}">{{if eq .Status "active"}}Suspend{{else}}Activate{{end}}</button>
                                 </form>
-                                <form action="/admin/users/delete" method="POST" style="display:inline;" onsubmit="return confirm('Permanently delete user {{.Username}}?');">
+                                <form action="/admin/users/delete" method="POST" style="display:inline;" onsubmit="return pmConfirmForm(event, this, 'Delete User', 'Permanently delete user {{.Username}} and all their data?', 'Delete User');">
                                     <input type="hidden" name="id" value="{{.ID}}">
                                     <button type="submit" class="btn-icon-danger" title="Delete user" aria-label="Delete user">
                                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>

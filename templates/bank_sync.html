@@ -27,7 +27,7 @@
                 <div class="code-copy-row">
                     <code id="apiTokenCode" data-token="{{.WebhookToken}}">••••••••••••••••••••</code>
                     <button type="button" class="btn btn-sm btn-secondary" onclick="copyRawToken(this)">Copy Token</button>
-                    <form method="POST" action="/bank-sync/rotate-token" style="display:inline;" onsubmit="return confirm('Rotate your personal webhook token? Existing phone automations using the old token will stop working until updated.');">
+                    <form method="POST" action="/bank-sync/rotate-token" style="display:inline;" onsubmit="return pmConfirmForm(event, this, 'Rotate Webhook Token', 'Generate a new personal token? Existing phone automations using the old token will need to be updated.', 'Rotate Token');">
                         <button type="submit" class="btn btn-sm btn-secondary">Rotate</button>
                     </form>
                 </div>
