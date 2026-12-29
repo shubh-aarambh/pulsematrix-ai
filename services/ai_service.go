@@ -28,6 +28,15 @@ func (s *AIService) ParseReceiptOrText(rawText string) (*models.AIParsedReceipt,
 	if s.cfg.EnableAIServices && s.cfg.GeminiAPIKey != "" {
 		parsed, err := s.callGeminiParser(rawText)
 		if err == nil && parsed != nil {
+			// Enforce deterministic credit classification & UPI Ref extraction even when Gemini parses
+			if s.IsCreditMessage(rawText) {
+				parsed.SuggestedCategory = "Salary & Income"
+			}
+			if parsed.ExternalRef == "" {
+				if m := reUPIRef.FindStringSubmatch(rawText); len(m) > 1 {
+					parsed.ExternalRef = strings.TrimSpace(m[1])
+				}
+			}
 			return parsed, nil
 		}
 	}
@@ -36,12 +45,41 @@ func (s *AIService) ParseReceiptOrText(rawText string) (*models.AIParsedReceipt,
 	return s.parseHeuristically(rawText), nil
 }
 
+// IsCreditMessage deterministically detects incoming credits, received UPI transfers, refunds, and cashback.
+func (s *AIService) IsCreditMessage(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	isPaidToMe := strings.Contains(lower, "paid you") ||
+		strings.Contains(lower, "sent you") ||
+		strings.Contains(lower, "received in") ||
+		strings.Contains(lower, "received from") ||
+		strings.Contains(lower, "you received") ||
+		strings.Contains(lower, "money received")
+	if isPaidToMe {
+		return true
+	}
+	isDebitMsg := strings.Contains(lower, "debited") ||
+		strings.Contains(lower, "spent") ||
+		strings.Contains(lower, "paid") ||
+		strings.Contains(lower, "sent rs") ||
+		strings.Contains(lower, "sent ₹") ||
+		strings.Contains(lower, "sent inr") ||
+		strings.Contains(lower, "trf to")
+	if isDebitMsg {
+		return false
+	}
+	return strings.Contains(lower, "credited") ||
+		strings.Contains(lower, "received") ||
+		strings.Contains(lower, "refund") ||
+		strings.Contains(lower, "cashback") ||
+		strings.Contains(lower, "deposited")
+}
+
 var (
 	rePrefixCurrency = regexp.MustCompile(`(?i)(\$|₹|€|£|Rs\.?|INR|USD|EUR|GBP|CAD|AUD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)`)
 	reSuffixCurrency = regexp.MustCompile(`(?i)([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(USD|INR|EUR|GBP|CAD|AUD|Rs\.?)`)
 	reDebitVerbAmt   = regexp.MustCompile(`(?i)\b(?:debited\s+(?:by|for|with)|credited\s+(?:by|for|with)|received|spent|paid|sent|charged|purchase\s+of)\s+(?:Rs\.?|INR|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)`)
 	rePlainAmount    = regexp.MustCompile(`([0-9]+(?:\.[0-9]{1,2})?)`)
-	reUPIRef         = regexp.MustCompile(`(?i)(?:upi\s*ref(?:\s*no\.?)?|utr(?:\s*no\.?)?|ref(?:\s*no\.?)?|rrn|upi)[:\s#-]*([0-9]{9,18})`)
+	reUPIRef         = regexp.MustCompile(`(?i)(?:upi\s*ref(?:\s*(?:no\.?|id))?|utr(?:\s*(?:no\.?|id))?|ref(?:\s*(?:no\.?|id))?|rrn|upi)[:\s#-]*([0-9]{9,18})`)
 	reICICIVendor    = regexp.MustCompile(`(?i);\s*([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)\s+credited\b`)
 	reAxisUPIInfo    = regexp.MustCompile(`(?i)UPI/[A-Z0-9]+/[0-9]+/([A-Za-z0-9 &'.@_-]{2,40})`)
 	reMultilineTo    = regexp.MustCompile(`(?im)^\s*(?:to|from|merchant|payee|paid\s+to|received\s+from)\s*[:\t ]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,45}?)\s*$`)
@@ -212,31 +250,16 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 	}
 
 	// Detect incoming credit / received / refund / cashback / "paid you" / "sent you"
-	isPaidToMe := strings.Contains(lower, "paid you") || strings.Contains(lower, "sent you") ||
-		strings.Contains(lower, "received from") || strings.Contains(lower, "you received")
-	isDebitMsg := !isPaidToMe && (strings.Contains(lower, "debited") || strings.Contains(lower, "spent") ||
-		strings.Contains(lower, "paid") || strings.Contains(lower, "sent rs") ||
-		strings.Contains(lower, "sent ₹") || strings.Contains(lower, "sent inr") ||
-		strings.Contains(lower, "trf to"))
-	isCreditMsg := isPaidToMe || (!isDebitMsg && (strings.Contains(lower, "credited") ||
-		strings.Contains(lower, "received") || strings.Contains(lower, "refund") ||
-		strings.Contains(lower, "cashback") || strings.Contains(lower, "deposited")))
-
-	if isCreditMsg {
+	if s.IsCreditMessage(text) {
 		res.SuggestedCategory = "Salary & Income"
 		if m := reFromPhrase.FindStringSubmatch(text); len(m) > 1 {
 			res.Vendor = cleanVendorName(m[1])
 		} else if m := reMultilineTo.FindStringSubmatch(text); len(m) > 1 {
 			res.Vendor = cleanVendorName(m[1])
-		} else if isPaidToMe {
-			// e.g. "Rahul paid you ₹500"
-			if idx := strings.Index(lower, " paid you"); idx > 0 {
-				res.Vendor = cleanVendorName(text[:idx])
-			} else if idx := strings.Index(lower, " sent you"); idx > 0 {
-				res.Vendor = cleanVendorName(text[:idx])
-			} else {
-				res.Vendor = "Incoming Credit"
-			}
+		} else if idx := strings.Index(lower, " paid you"); idx > 0 {
+			res.Vendor = cleanVendorName(text[:idx])
+		} else if idx := strings.Index(lower, " sent you"); idx > 0 {
+			res.Vendor = cleanVendorName(text[:idx])
 		} else {
 			res.Vendor = "Incoming Credit"
 		}

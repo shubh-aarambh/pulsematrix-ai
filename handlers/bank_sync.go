@@ -444,11 +444,47 @@ func (h *BankSyncHandler) SMSIngestionAPI(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// 2. Deduplicate GPay/PhonePe notification + Bank SMS arriving within 3 minutes for the same amount & direction (debit vs credit)
+	// 2. Self-transfer detection: if an opposite-direction synced txn for the exact same amount arrived within 2 minutes,
+	// cancel out the self-transfer pair so moving money between your own bank accounts doesn't inflate spend or income.
 	txDirectionType := "expense"
 	if strings.EqualFold(parsed.SuggestedCategory, "Salary & Income") {
 		txDirectionType = "income"
 	}
+	oppositeType := "income"
+	if txDirectionType == "income" {
+		oppositeType = "expense"
+	}
+	var pairedID int64
+	var pairedRef string
+	if err := h.DB.QueryRow(`
+		SELECT t.id, COALESCE(t.external_ref, '')
+		FROM transactions t
+		LEFT JOIN categories c ON t.category_id = c.id
+		WHERE t.user_id = ? AND ABS(t.original_amount - ?) < 0.01 AND t.date = ?
+		  AND COALESCE(c.type, 'expense') = ?
+		  AND t.source IN ('sms_auto_sync', 'payment_app_api', 'gmail_auto_sync')
+		  AND t.created_at >= datetime('now', '-2 minutes')
+		ORDER BY t.id DESC LIMIT 1`,
+		userID, parsed.Amount, parsed.Date, oppositeType,
+	).Scan(&pairedID, &pairedRef); err == nil && pairedID > 0 {
+		if pairedRef != "" {
+			_, _ = h.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, pairedRef)
+		}
+		if parsed.ExternalRef != "" {
+			_, _ = h.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, parsed.ExternalRef)
+		}
+		_, _ = h.DB.Exec(`DELETE FROM transactions WHERE id = ? AND user_id = ?`, pairedID, userID)
+		_, _ = h.DB.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'sms_self_transfer_ignored', ?)`,
+			userID, fmt.Sprintf("Detected & excluded self-transfer pair of %.2f %s", parsed.Amount, parsed.Currency),
+		)
+		h.writeIdempotentJSON(w, idemKey, map[string]interface{}{
+			"status":  "ignored",
+			"message": fmt.Sprintf("Detected self-transfer of %.2f %s between your own accounts — excluded from spend/income", parsed.Amount, parsed.Currency),
+		})
+		return
+	}
+
+	// 3. Deduplicate GPay/PhonePe notification + Bank SMS arriving within 3 minutes for the same amount & direction (debit vs credit)
 	var recentID int64
 	var recentRef string
 	if err := h.DB.QueryRow(`
@@ -480,6 +516,12 @@ func (h *BankSyncHandler) SMSIngestionAPI(w http.ResponseWriter, r *http.Request
 	if parsed.SuggestedCategory != "" {
 		var cid int64
 		if err := h.DB.QueryRow(`SELECT id FROM categories WHERE user_id = ? AND name = ?`, userID, parsed.SuggestedCategory).Scan(&cid); err == nil && cid > 0 {
+			catID = &cid
+		}
+	}
+	if catID == nil && txDirectionType == "income" {
+		var cid int64
+		if err := h.DB.QueryRow(`SELECT id FROM categories WHERE user_id = ? AND type = 'income' LIMIT 1`, userID).Scan(&cid); err == nil && cid > 0 {
 			catID = &cid
 		}
 	}

@@ -46,7 +46,7 @@ var (
 	reMultiNewline    = regexp.MustCompile(`\n{3,}`)
 	reIMAPSizeMarker  = regexp.MustCompile(`\{(\d+)\}$`)
 	reGmailCurrency   = regexp.MustCompile(`(?i)(?:₹|\brs\.?\s*[0-9]|\binr\s*[0-9])`)
-	reGmailBankSignal = regexp.MustCompile(`(?i)(?:\bdebited\s+(?:from|by|for|with)\b|\bcredited\s+(?:to|by|with|for)\b|\bspent\s+on\b|\bvia\s+upi\b|\bupi\s*ref|\brrn\b|\butr\b|\bvpa\b|\ba/c\b|\bacct\b|\baccount\s+x{1,4}[0-9]{2,6}|\bslice\s+account\b|\bcard\s+ending\b|\btrf\s+to\b)`)
+	reGmailBankSignal = regexp.MustCompile(`(?i)(?:\bdebited\s+(?:from|by|for|with)\b|\bcredited\s+(?:to|by|with|for)\b|\breceived\s+in\b|\bspent\s+on\b|\bvia\s+upi\b|\bupi\s*ref|\brrn\b|\butr\b|\bvpa\b|\ba/c\b|\bacct\b|\baccount\s+x{1,4}[0-9]{2,6}|\bslice\s+account\b|\bcard\s+ending\b|\btrf\s+to\b)`)
 	reGmailPromoNoise = regexp.MustCompile(`(?i)(?:\bunsubscribe\b|\bview\s+in\s+browser\b|\bnewsletter\b|\bwebinar\b|\bjob\s+alert\b|\bscholarship\b|\bpre-approved\b|\bapply\s+now\b|\bspecial\s+offer\b)`)
 )
 
@@ -222,11 +222,37 @@ func (g *GmailSyncService) SyncUser(userID int64, emailAddr, appPassword string)
 			}
 		}
 
-		// Deduplicate against an SMS/notification logged within 5 minutes for the same amount & direction (debit vs credit)
+		// Self-transfer detection: if an opposite-direction synced txn for the exact same amount arrived within 2 minutes, cancel out the pair
 		txDirectionType := "expense"
 		if strings.EqualFold(parsed.SuggestedCategory, "Salary & Income") {
 			txDirectionType = "income"
 		}
+		oppositeType := "income"
+		if txDirectionType == "income" {
+			oppositeType = "expense"
+		}
+		var pairedID int64
+		if err := g.DB.QueryRow(`
+			SELECT t.id
+			FROM transactions t
+			LEFT JOIN categories c ON t.category_id = c.id
+			WHERE t.user_id = ? AND ABS(t.original_amount - ?) < 0.01 AND t.date = ?
+			  AND COALESCE(c.type, 'expense') = ?
+			  AND t.source IN ('sms_auto_sync', 'payment_app_api', 'gmail_auto_sync')
+			  AND t.created_at >= datetime('now', '-2 minutes')
+			LIMIT 1`, userID, parsed.Amount, parsed.Date, oppositeType).Scan(&pairedID); err == nil && pairedID > 0 {
+			_, _ = g.DB.Exec(`DELETE FROM transactions WHERE id = ? AND user_id = ?`, pairedID, userID)
+			if extRef != "" {
+				_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, extRef)
+			}
+			if msgKey != "" {
+				_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, msgKey)
+			}
+			summary.Skipped++
+			continue
+		}
+
+		// Deduplicate against an SMS/notification logged within 5 minutes for the same amount & direction (debit vs credit)
 		var recentID int64
 		if err := g.DB.QueryRow(`
 			SELECT t.id
@@ -247,6 +273,12 @@ func (g *GmailSyncService) SyncUser(userID int64, emailAddr, appPassword string)
 		if parsed.SuggestedCategory != "" {
 			var cid int64
 			if err := g.DB.QueryRow(`SELECT id FROM categories WHERE user_id = ? AND name = ?`, userID, parsed.SuggestedCategory).Scan(&cid); err == nil && cid > 0 {
+				catID = &cid
+			}
+		}
+		if catID == nil && txDirectionType == "income" {
+			var cid int64
+			if err := g.DB.QueryRow(`SELECT id FROM categories WHERE user_id = ? AND type = 'income' LIMIT 1`, userID).Scan(&cid); err == nil && cid > 0 {
 				catID = &cid
 			}
 		}

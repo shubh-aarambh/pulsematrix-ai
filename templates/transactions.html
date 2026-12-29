@@ -102,7 +102,7 @@
                             {{if eq .CategoryType "income"}}
                             <span class="text-bold font-mono text-success">+{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}</span>
                             {{else}}
-                            <span class="text-bold font-mono">{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}</span>
+                            <span class="text-bold font-mono">-{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}</span>
                             {{end}}
                         </td>
                         <td style="text-align:right;">
@@ -146,7 +146,7 @@
                     <div class="tx-mc-date font-mono">{{formatDate .Date}}</div>
                 </div>
                 <div class="tx-mc-amount font-mono {{if eq .CategoryType "income"}}text-success{{end}}">
-                    {{if eq .CategoryType "income"}}+{{end}}{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}
+                    {{if eq .CategoryType "income"}}+{{else}}-{{end}}{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}
                 </div>
             </div>
 

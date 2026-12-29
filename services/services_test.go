@@ -112,6 +112,16 @@ func TestIndianBankUPISMSAndNonExpenseFiltering(t *testing.T) {
 	if !IsBankTransactionEmail(creditMsg) {
 		t.Errorf("expected bank credit alert to pass IsBankTransactionEmail")
 	}
+
+	// 11. Exact user-reported slice ₹800 credit SMS with "Ref ID:"
+	sliceCreditSMS := "Rs. 800 received in slice A/c xx8261 on 29-Dec-26 from SHAILESH KUMAR JAIN via UPI (Ref ID: 672974797569). Avl. Bal. Rs. 844.55 - slice"
+	if !ai.IsCreditMessage(sliceCreditSMS) {
+		t.Errorf("expected slice ₹800 SMS to be detected as credit")
+	}
+	parsedSliceCredit, _ := ai.ParseReceiptOrText(sliceCreditSMS)
+	if parsedSliceCredit.Amount != 800.0 || parsedSliceCredit.SuggestedCategory != "Salary & Income" || parsedSliceCredit.Vendor != "SHAILESH KUMAR JAIN" || parsedSliceCredit.ExternalRef != "672974797569" || parsedSliceCredit.PaymentMethod != "slice / UPI" {
+		t.Errorf("unexpected slice credit SMS parse: %+v", parsedSliceCredit)
+	}
 }
 
 func TestCurrencyConversionAndSymbols(t *testing.T) {
