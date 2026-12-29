@@ -23,3 +23,4 @@ func TestRateLimiterTokenBucket(t *testing.T) {
 		t.Fatalf("expected different IP to have independent token bucket")
 	}
 }
+

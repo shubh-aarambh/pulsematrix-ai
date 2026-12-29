@@ -1,7 +1,9 @@
 package db
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -171,6 +173,10 @@ CREATE INDEX IF NOT EXISTS idx_networth_user          ON net_worth_items(user_id
 	_ = db.ensureColumn("users", "google_id", "TEXT DEFAULT ''")
 	_ = db.ensureColumn("users", "auth_provider", "TEXT NOT NULL DEFAULT 'local'")
 	_ = db.ensureColumn("users", "avatar_url", "TEXT DEFAULT ''")
+	_ = db.ensureColumn("users", "webhook_token", "TEXT DEFAULT ''")
+	_ = db.ensureColumn("transactions", "external_ref", "TEXT DEFAULT ''")
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_transactions_extref ON transactions(user_id, external_ref)`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_users_webhook_token ON users(webhook_token)`)
 
 	defaults := map[string]string{
 		"allow_registration":  "true",
@@ -205,6 +211,52 @@ func (db *DB) ensureColumn(table, column, colDef string) error {
 	}
 	_, err = db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, column, colDef))
 	return err
+}
+
+func generateWebhookToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return "pm_" + hex.EncodeToString(b), nil
+}
+
+// EnsureUserWebhookToken returns the user's personal webhook API token, creating one if unset.
+func (db *DB) EnsureUserWebhookToken(userID int64) (string, error) {
+	var token string
+	if err := db.QueryRow(`SELECT COALESCE(webhook_token, '') FROM users WHERE id = ?`, userID).Scan(&token); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(token) != "" {
+		return token, nil
+	}
+	return db.RotateUserWebhookToken(userID)
+}
+
+// RotateUserWebhookToken generates and stores a fresh personal webhook API token for a user.
+func (db *DB) RotateUserWebhookToken(userID int64) (string, error) {
+	token, err := generateWebhookToken()
+	if err != nil {
+		return "", err
+	}
+	if _, err := db.Exec(`UPDATE users SET webhook_token = ? WHERE id = ?`, token, userID); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// GetUserIDByWebhookToken resolves an active user ID from their personal webhook API token.
+func (db *DB) GetUserIDByWebhookToken(token string) (int64, error) {
+	t := strings.TrimSpace(token)
+	if t == "" {
+		return 0, fmt.Errorf("empty token")
+	}
+	var userID int64
+	err := db.QueryRow(`SELECT id FROM users WHERE webhook_token = ? AND status = 'active' LIMIT 1`, t).Scan(&userID)
+	if err != nil {
+		return 0, err
+	}
+	return userID, nil
 }
 
 // EnsureOwnerAccount guarantees the single Owner Admin account exists and matches configured credentials.

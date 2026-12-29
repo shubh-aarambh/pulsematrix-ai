@@ -327,6 +327,19 @@ func main() {
 		http.ServeFile(w, r, "static/offline.html")
 	}).Methods("GET")
 
+	// Direct Android APK Install Link
+	r.HandleFunc("/download/android", func(w http.ResponseWriter, r *http.Request) {
+		apkPath := "static/downloads/pulsematrix-android.apk"
+		if _, err := os.Stat(apkPath); err != nil {
+			http.Error(w, "Android APK not found on server", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+		w.Header().Set("Content-Disposition", `attachment; filename="PulseMatrix-AI.apk"`)
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeFile(w, r, apkPath)
+	}).Methods("GET")
+
 	r.PathPrefix("/static/").Handler(http.StripPrefix("/static/", http.FileServer(http.Dir("static"))))
 
 	// Public User Auth Routes (Zero admin links exposed!)
@@ -406,6 +419,7 @@ func main() {
 
 	authed.HandleFunc("/ai-advisor", aiH.ShowAdvisor).Methods("GET")
 	authed.HandleFunc("/bank-sync", bankH.Show).Methods("GET")
+	authed.HandleFunc("/bank-sync/rotate-token", bankH.RotateToken).Methods("POST")
 	authed.HandleFunc("/settings/update", authH.UpdateSettings).Methods("POST")
 	authed.HandleFunc("/settings/currency", authH.SwitchCurrency).Methods("POST")
 	authed.HandleFunc("/settings/reset-workspace", authH.ResetWorkspace).Methods("POST")

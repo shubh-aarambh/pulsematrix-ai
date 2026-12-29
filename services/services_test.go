@@ -31,6 +31,49 @@ func TestHeuristicReceiptAndSMSParser(t *testing.T) {
 	}
 }
 
+func TestIndianBankUPISMSAndNonExpenseFiltering(t *testing.T) {
+	ai := NewAIService(&config.Config{EnableAIServices: true})
+
+	// 1. OTP should be ignored
+	if ignore, _ := ai.IsNonExpenseMessage("482910 is your OTP for HDFC Bank UPI transaction. Do not share with anyone."); !ignore {
+		t.Errorf("expected OTP message to be ignored")
+	}
+
+	// 2. Failed transaction should be ignored
+	if ignore, _ := ai.IsNonExpenseMessage("Your UPI payment of Rs 500.00 to Swiggy failed due to insufficient balance."); !ignore {
+		t.Errorf("expected failed payment to be ignored")
+	}
+
+	// 3. Incoming credit should be ignored
+	if ignore, _ := ai.IsNonExpenseMessage("Rs 1500.00 credited to your A/c XX1234 via UPI from Rahul."); !ignore {
+		t.Errorf("expected incoming credit to be ignored")
+	}
+
+	// 4. ICICI debit format (contains "credited" for merchant) MUST NOT be ignored
+	icici := "ICICI Bank Acct XX123 debited for Rs 199.00 on 29-Dec-26; NETFLIX credited. UPI:436312345678."
+	if ignore, reason := ai.IsNonExpenseMessage(icici); ignore {
+		t.Errorf("expected ICICI debit alert not to be ignored, got reason: %s", reason)
+	}
+	parsedICICI, _ := ai.ParseReceiptOrText(icici)
+	if parsedICICI.Amount != 199.0 || parsedICICI.ExternalRef != "436312345678" || parsedICICI.Vendor != "Netflix" {
+		t.Errorf("unexpected ICICI parse: %+v", parsedICICI)
+	}
+
+	// 5. SBI UPI SMS (debit verb without currency prefix)
+	sbi := "Dear UPI user A/C X5678 debited by 245.50 on date 29Dec26 trf to ZOMATO Refno 436398765432"
+	parsedSBI, _ := ai.ParseReceiptOrText(sbi)
+	if parsedSBI.Amount != 245.50 || parsedSBI.Currency != "INR" || parsedSBI.ExternalRef != "436398765432" || parsedSBI.Vendor != "Zomato" {
+		t.Errorf("unexpected SBI parse: %+v", parsedSBI)
+	}
+
+	// 6. HDFC UPI SMS with VPA
+	hdfc := "Sent Rs.150.00 From HDFC Bank A/C *1234 To chaipoint@okaxis On 29/12/26 Ref 436311223344"
+	parsedHDFC, _ := ai.ParseReceiptOrText(hdfc)
+	if parsedHDFC.Amount != 150.0 || parsedHDFC.ExternalRef != "436311223344" || parsedHDFC.Vendor != "chaipoint" {
+		t.Errorf("unexpected HDFC parse: %+v", parsedHDFC)
+	}
+}
+
 func TestCurrencyConversionAndSymbols(t *testing.T) {
 	cs := NewCurrencyService(&config.Config{})
 	// Set lastFetch to now so test runs offline deterministically against defaults
@@ -66,3 +109,4 @@ func TestMetricsServicePercentiles(t *testing.T) {
 		t.Fatalf("expected p95 >= 20ms, got %.2f", snap.P95LatencyMs)
 	}
 }
+

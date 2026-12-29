@@ -135,3 +135,4 @@ func (m *MetricsService) PrometheusText() string {
 		s.TotalRequests, s.ErrorRequests, s.RateLimited, s.P95LatencyMs, s.Goroutines, s.HeapAllocMB, s.WorkerRuns,
 	)
 }
+

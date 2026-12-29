@@ -163,3 +163,4 @@ func (w *WorkerService) AdvanceOverdueSubscriptions() {
 		_, _ = w.db.Exec(`UPDATE subscriptions SET next_billing_date = ? WHERE id = ?`, parsed.Format("2006-01-02"), s.id)
 	}
 }
+

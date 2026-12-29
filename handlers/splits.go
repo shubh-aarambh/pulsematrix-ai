@@ -152,3 +152,4 @@ func (h *SplitsHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	_, _ = h.DB.Exec(`DELETE FROM split_expenses WHERE id = ? AND user_id = ?`, r.FormValue("id"), userID)
 	http.Redirect(w, r, "/splits?success=Split+entry+removed", http.StatusSeeOther)
 }
+

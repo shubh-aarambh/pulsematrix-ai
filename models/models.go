@@ -123,6 +123,7 @@ type AIParsedReceipt struct {
 	SuggestedCategory string  `json:"suggestedCategory"`
 	Date              string  `json:"date"`
 	PaymentMethod     string  `json:"paymentMethod"`
+	ExternalRef       string  `json:"externalRef,omitempty"`
 	ConfidenceScore   float64 `json:"confidenceScore"`
 	IsAnomaly         bool    `json:"isAnomaly"`
 	AnomalyReason     string  `json:"anomalyReason"`

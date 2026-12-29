@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -41,25 +42,52 @@ func NewBankSyncHandler(database *db.DB, tmpl *template.Template, ai *services.A
 	}
 }
 
-// readAndVerifyWebhook reads body once, validates optional HMAC-SHA256 X-Webhook-Signature
-// (for external unauthenticated callers when WEBHOOK_SECRET is configured), and checks X-Idempotency-Key.
-func (h *BankSyncHandler) readAndVerifyWebhook(w http.ResponseWriter, r *http.Request) ([]byte, string, bool) {
+// extractWebhookToken looks for a per-user API key in X-API-Key, Authorization: Bearer pm_..., or ?token=...
+func extractWebhookToken(r *http.Request) string {
+	if k := strings.TrimSpace(r.Header.Get("X-API-Key")); k != "" {
+		return k
+	}
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer ") {
+		tok := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+		if strings.HasPrefix(tok, "pm_") {
+			return tok
+		}
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
+		return q
+	}
+	return ""
+}
+
+// readAndVerifyWebhook reads body once, validates either a per-user API token, browser session,
+// or optional HMAC-SHA256 X-Webhook-Signature, and checks X-Idempotency-Key.
+func (h *BankSyncHandler) readAndVerifyWebhook(w http.ResponseWriter, r *http.Request) ([]byte, string, int64, bool) {
 	bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		WriteJSONError(w, http.StatusBadRequest, "Failed to read request body")
-		return nil, "", false
+		return nil, "", 0, false
 	}
 
-	// Verify HMAC-SHA256 signature for external webhook callers when WEBHOOK_SECRET is set
-	_, isBrowserSession := ExtractOptionalUserID(r, h.JWTSecret)
-	if h.WebhookSecret != "" && !isBrowserSession {
-		sigHeader := strings.TrimPrefix(strings.TrimSpace(r.Header.Get("X-Webhook-Signature")), "sha256=")
-		mac := hmac.New(sha256.New, []byte(h.WebhookSecret))
-		mac.Write(bodyBytes)
-		expected := hex.EncodeToString(mac.Sum(nil))
-		if !hmac.Equal([]byte(strings.ToLower(sigHeader)), []byte(expected)) {
-			WriteJSONError(w, http.StatusUnauthorized, "Invalid HMAC-SHA256 webhook signature")
-			return nil, "", false
+	var tokenUserID int64
+	if tok := extractWebhookToken(r); tok != "" {
+		uid, err := h.DB.GetUserIDByWebhookToken(tok)
+		if err != nil || uid <= 0 {
+			WriteJSONError(w, http.StatusUnauthorized, "Invalid or revoked webhook API token")
+			return nil, "", 0, false
+		}
+		tokenUserID = uid
+	} else {
+		// Verify HMAC-SHA256 signature for external webhook callers when WEBHOOK_SECRET is set
+		_, isBrowserSession := ExtractOptionalUserID(r, h.JWTSecret)
+		if h.WebhookSecret != "" && !isBrowserSession {
+			sigHeader := strings.TrimPrefix(strings.TrimSpace(r.Header.Get("X-Webhook-Signature")), "sha256=")
+			mac := hmac.New(sha256.New, []byte(h.WebhookSecret))
+			mac.Write(bodyBytes)
+			expected := hex.EncodeToString(mac.Sum(nil))
+			if !hmac.Equal([]byte(strings.ToLower(sigHeader)), []byte(expected)) {
+				WriteJSONError(w, http.StatusUnauthorized, "Invalid HMAC-SHA256 webhook signature (or provide your personal X-API-Key / ?token=)")
+				return nil, "", 0, false
+			}
 		}
 	}
 
@@ -71,11 +99,11 @@ func (h *BankSyncHandler) readAndVerifyWebhook(w http.ResponseWriter, r *http.Re
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("X-Idempotency-Replay", "true")
 			_, _ = w.Write([]byte(cachedResp))
-			return nil, idemKey, false
+			return nil, idemKey, tokenUserID, false
 		}
 	}
 
-	return bodyBytes, idemKey, true
+	return bodyBytes, idemKey, tokenUserID, true
 }
 
 func (h *BankSyncHandler) writeIdempotentJSON(w http.ResponseWriter, idemKey string, payload map[string]interface{}) {
@@ -90,7 +118,10 @@ func (h *BankSyncHandler) writeIdempotentJSON(w http.ResponseWriter, idemKey str
 	_, _ = w.Write(raw)
 }
 
-func (h *BankSyncHandler) resolveWebhookUserID(r *http.Request) (int64, error) {
+func (h *BankSyncHandler) resolveWebhookUserID(r *http.Request, tokenUserID int64) (int64, error) {
+	if tokenUserID > 0 {
+		return tokenUserID, nil
+	}
 	if uid, ok := r.Context().Value(middleware.UserIDKey).(int64); ok && uid > 0 {
 		return uid, nil
 	}
@@ -102,6 +133,16 @@ func (h *BankSyncHandler) resolveWebhookUserID(r *http.Request) (int64, error) {
 		return 0, fmt.Errorf("no registered user found to receive webhook")
 	}
 	return firstUserID, nil
+}
+
+func (h *BankSyncHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(middleware.UserIDKey).(int64)
+	if _, err := h.DB.RotateUserWebhookToken(userID); err != nil {
+		http.Redirect(w, r, "/bank-sync?error=Failed+to+rotate+API+token", http.StatusSeeOther)
+		return
+	}
+	_, _ = h.DB.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'payment_token_rotated', 'Rotated personal UPI/SMS auto-sync API token')`, userID)
+	http.Redirect(w, r, "/bank-sync?success=Personal+webhook+API+token+rotated", http.StatusSeeOther)
 }
 
 func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
@@ -134,9 +175,14 @@ func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	webhookToken, _ := h.DB.EnsureUserWebhookToken(userID)
+
 	viewCtx["Title"] = "UPI & Webhook Integrations"
 	viewCtx["ActivePage"] = "bank-sync"
 	viewCtx["Logs"] = logs
+	viewCtx["WebhookToken"] = webhookToken
+	viewCtx["FlashSuccess"] = r.URL.Query().Get("success")
+	viewCtx["Error"] = r.URL.Query().Get("error")
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = h.Templates.Execute(w, viewCtx)
@@ -144,7 +190,7 @@ func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
 
 func (h *BankSyncHandler) WebhookAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	bodyBytes, idemKey, ok := h.readAndVerifyWebhook(w, r)
+	bodyBytes, idemKey, tokenUserID, ok := h.readAndVerifyWebhook(w, r)
 	if !ok {
 		return
 	}
@@ -161,7 +207,7 @@ func (h *BankSyncHandler) WebhookAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, err := h.resolveWebhookUserID(r)
+	userID, err := h.resolveWebhookUserID(r, tokenUserID)
 	if err != nil {
 		WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
@@ -230,35 +276,106 @@ func (h *BankSyncHandler) WebhookAPI(w http.ResponseWriter, r *http.Request) {
 
 func (h *BankSyncHandler) SMSIngestionAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	bodyBytes, idemKey, ok := h.readAndVerifyWebhook(w, r)
+	bodyBytes, idemKey, tokenUserID, ok := h.readAndVerifyWebhook(w, r)
 	if !ok {
 		return
 	}
 
 	var req struct {
-		SMS    string `json:"sms"`
-		Sender string `json:"sender"`
+		SMS     string `json:"sms"`
+		Text    string `json:"text"`
+		Message string `json:"message"`
+		Body    string `json:"body"`
+		Sender  string `json:"sender"`
+		App     string `json:"app"`
 	}
 
-	if err := json.NewDecoder(bytes.NewReader(bodyBytes)).Decode(&req); err != nil || strings.TrimSpace(req.SMS) == "" {
-		WriteJSONError(w, http.StatusBadRequest, "SMS text body is required")
+	contentType := strings.ToLower(r.Header.Get("Content-Type"))
+	if strings.Contains(contentType, "application/x-www-form-urlencoded") {
+		if vals, err := url.ParseQuery(string(bodyBytes)); err == nil {
+			req.SMS = firstNonEmpty(vals.Get("sms"), vals.Get("text"), vals.Get("message"), vals.Get("body"))
+			req.Sender = firstNonEmpty(vals.Get("sender"), vals.Get("app"), vals.Get("from"))
+		}
+	} else if err := json.NewDecoder(bytes.NewReader(bodyBytes)).Decode(&req); err != nil {
+		// Allow raw text/plain from simple phone forwarder apps
+		raw := strings.TrimSpace(string(bodyBytes))
+		if raw != "" && !strings.HasPrefix(raw, "{") {
+			req.SMS = raw
+		} else {
+			WriteJSONError(w, http.StatusBadRequest, "Invalid JSON payload; expected {\"sms\": \"...\", \"sender\": \"...\"}")
+			return
+		}
+	}
+
+	smsText := strings.TrimSpace(firstNonEmpty(req.SMS, req.Text, req.Message, req.Body))
+	if smsText == "" {
+		WriteJSONError(w, http.StatusBadRequest, "SMS or notification text body is required")
 		return
 	}
 
-	userID, err := h.resolveWebhookUserID(r)
+	userID, err := h.resolveWebhookUserID(r, tokenUserID)
 	if err != nil {
 		WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	parsed, err := h.AIService.ParseReceiptOrText(req.SMS)
+	// Ignore OTPs, failed payments, incoming credits/refunds, and balance alerts cleanly (HTTP 200)
+	if ignore, reason := h.AIService.IsNonExpenseMessage(smsText); ignore {
+		h.writeIdempotentJSON(w, idemKey, map[string]interface{}{
+			"status":  "ignored",
+			"message": reason,
+		})
+		return
+	}
+
+	parsed, err := h.AIService.ParseReceiptOrText(smsText)
 	if err != nil || parsed == nil {
 		WriteJSONError(w, http.StatusInternalServerError, "Failed to parse SMS transaction text")
 		return
 	}
 
 	if parsed.Amount <= 0 {
-		WriteJSONError(w, http.StatusBadRequest, "Could not detect a valid transaction amount in SMS text")
+		h.writeIdempotentJSON(w, idemKey, map[string]interface{}{
+			"status":  "ignored",
+			"message": "No valid transaction amount detected in message",
+		})
+		return
+	}
+
+	// 1. Deduplicate by UPI Ref / UTR number
+	if parsed.ExternalRef != "" {
+		var existingID int64
+		if err := h.DB.QueryRow(`SELECT id FROM transactions WHERE user_id = ? AND external_ref = ? LIMIT 1`, userID, parsed.ExternalRef).Scan(&existingID); err == nil && existingID > 0 {
+			h.writeIdempotentJSON(w, idemKey, map[string]interface{}{
+				"status":        "duplicate",
+				"message":       fmt.Sprintf("Transaction already recorded (UPI Ref %s)", parsed.ExternalRef),
+				"transactionId": existingID,
+				"externalRef":   parsed.ExternalRef,
+			})
+			return
+		}
+	}
+
+	// 2. Deduplicate GPay/PhonePe notification + Bank SMS arriving within 3 minutes for the same amount
+	var recentID int64
+	var recentRef string
+	if err := h.DB.QueryRow(`
+		SELECT id, COALESCE(external_ref, '') FROM transactions
+		WHERE user_id = ? AND ABS(original_amount - ?) < 0.01 AND date = ?
+		  AND source IN ('sms_auto_sync', 'payment_app_api')
+		  AND created_at >= datetime('now', '-3 minutes')
+		ORDER BY id DESC LIMIT 1`,
+		userID, parsed.Amount, parsed.Date,
+	).Scan(&recentID, &recentRef); err == nil && recentID > 0 {
+		if recentRef == "" && parsed.ExternalRef != "" {
+			_, _ = h.DB.Exec(`UPDATE transactions SET external_ref = ? WHERE id = ?`, parsed.ExternalRef, recentID)
+		}
+		h.writeIdempotentJSON(w, idemKey, map[string]interface{}{
+			"status":        "duplicate",
+			"message":       "Merged duplicate notification/SMS received within 3 minutes for the same amount",
+			"transactionId": recentID,
+			"externalRef":   parsed.ExternalRef,
+		})
 		return
 	}
 
@@ -277,18 +394,26 @@ func (h *BankSyncHandler) SMSIngestionAPI(w http.ResponseWriter, r *http.Request
 		isAnomaly = 1
 	}
 
-	method := "Mobile Payment App"
-	if strings.TrimSpace(req.Sender) != "" {
-		method = strings.TrimSpace(req.Sender)
+	method := parsed.PaymentMethod
+	if sender := strings.TrimSpace(firstNonEmpty(req.Sender, req.App)); sender != "" {
+		method = sender
+	}
+	if method == "" {
+		method = "UPI"
+	}
+
+	desc := "Automated UPI / SMS Sync"
+	if parsed.ExternalRef != "" {
+		desc = fmt.Sprintf("Automated UPI / SMS Sync (Ref: %s)", parsed.ExternalRef)
 	}
 
 	_, err = h.DB.Exec(`
 		INSERT INTO transactions (
 			user_id, category_id, amount, original_amount, original_currency, exchange_rate,
-			vendor, description, date, source, payment_method, is_recurring, is_anomaly, anomaly_reason
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sms_auto_sync', ?, 0, ?, ?)`,
+			vendor, description, date, source, payment_method, is_recurring, is_anomaly, anomaly_reason, external_ref
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sms_auto_sync', ?, 0, ?, ?, ?)`,
 		userID, catID, baseAmount, parsed.Amount, parsed.Currency, rate,
-		parsed.Vendor, "Automated Payment App SMS Ingestion", parsed.Date, method, isAnomaly, parsed.AnomalyReason,
+		parsed.Vendor, desc, parsed.Date, method, isAnomaly, parsed.AnomalyReason, parsed.ExternalRef,
 	)
 
 	if err != nil {
@@ -297,22 +422,32 @@ func (h *BankSyncHandler) SMSIngestionAPI(w http.ResponseWriter, r *http.Request
 	}
 
 	_, _ = h.DB.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'sms_payment_synced', ?)`,
-		userID, fmt.Sprintf("Parsed Payment SMS from %s: %.2f %s (₹%.2f INR) at %s", method, parsed.Amount, parsed.Currency, baseAmount, parsed.Vendor),
+		userID, fmt.Sprintf("Parsed UPI/SMS from %s: %.2f %s (₹%.2f INR) at %s", method, parsed.Amount, parsed.Currency, baseAmount, parsed.Vendor),
 	)
 
 	h.writeIdempotentJSON(w, idemKey, map[string]interface{}{
 		"status":           "success",
-		"message":          "Payment SMS parsed and added to ledger",
+		"message":          "UPI / Payment alert parsed and added to ledger",
 		"extractedData":    parsed,
 		"normalizedAmount": baseAmount,
 		"baseCurrency":     "INR",
 		"paymentAppSender": method,
+		"externalRef":      parsed.ExternalRef,
 	})
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func (h *BankSyncHandler) PaymentAppWebhookAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	bodyBytes, idemKey, ok := h.readAndVerifyWebhook(w, r)
+	bodyBytes, idemKey, tokenUserID, ok := h.readAndVerifyWebhook(w, r)
 	if !ok {
 		return
 	}
@@ -333,7 +468,7 @@ func (h *BankSyncHandler) PaymentAppWebhookAPI(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	userID, err := h.resolveWebhookUserID(r)
+	userID, err := h.resolveWebhookUserID(r, tokenUserID)
 	if err != nil {
 		WriteJSONError(w, http.StatusBadRequest, err.Error())
 		return

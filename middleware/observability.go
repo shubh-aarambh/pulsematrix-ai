@@ -76,3 +76,4 @@ func SecurityAndObservability(metrics *services.MetricsService) func(http.Handle
 		})
 	}
 }
+

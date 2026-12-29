@@ -134,3 +134,4 @@ func (h *NetWorthHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	_, _ = h.DB.Exec(`DELETE FROM net_worth_items WHERE id = ? AND user_id = ?`, r.FormValue("id"), userID)
 	http.Redirect(w, r, "/networth?success=Item+removed+from+balance+sheet", http.StatusSeeOther)
 }
+

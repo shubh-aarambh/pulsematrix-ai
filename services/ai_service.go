@@ -39,9 +39,88 @@ func (s *AIService) ParseReceiptOrText(rawText string) (*models.AIParsedReceipt,
 var (
 	rePrefixCurrency = regexp.MustCompile(`(?i)(\$|₹|€|£|Rs\.?|INR|USD|EUR|GBP|CAD|AUD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)`)
 	reSuffixCurrency = regexp.MustCompile(`(?i)([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(USD|INR|EUR|GBP|CAD|AUD|Rs\.?)`)
+	reDebitVerbAmt   = regexp.MustCompile(`(?i)\b(?:debited\s+(?:by|for|with)|spent|paid|sent|charged|purchase\s+of)\s+(?:Rs\.?|INR|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)`)
 	rePlainAmount    = regexp.MustCompile(`([0-9]+(?:\.[0-9]{1,2})?)`)
-	reVendorPhrase   = regexp.MustCompile(`(?i)(?:\bto\b|\bat\b|\bfrom\b)\s+([A-Za-z][A-Za-z0-9 &'.-]{1,35}?)(?:\s+(?:via|on|for|using|with|ref|today|yesterday)\b|[.,;]|$)`)
+	reUPIRef         = regexp.MustCompile(`(?i)(?:upi\s*ref(?:\s*no\.?)?|utr(?:\s*no\.?)?|ref(?:\s*no\.?)?|rrn|upi)[:\s#-]*([0-9]{9,18})`)
+	reICICIVendor    = regexp.MustCompile(`(?i);\s*([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)\s+credited\b`)
+	reAxisUPIInfo    = regexp.MustCompile(`(?i)UPI/[A-Z0-9]+/[0-9]+/([A-Za-z0-9 &'.@_-]{2,40})`)
+	reVendorPhrase   = regexp.MustCompile(`(?i)(?:\btrf\s+to\b|\bto\s+vpa\b|\bpaid\s+to\b|\bto\b|\bat\b)\s+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:\s+(?:via|on|for|using|with|ref|refno|utr|upi|today|yesterday|from|a/c|acct)\b|[.,;]|$)`)
+	reFromPhrase     = regexp.MustCompile(`(?i)\bfrom\b\s+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:\s+(?:via|on|for|using|with|ref|refno|utr|upi|today|yesterday|a/c|acct)\b|[.,;]|$)`)
 )
+
+// IsNonExpenseMessage detects OTPs, failed transactions, incoming credits/refunds,
+// and promotional/balance alerts that should be ignored by automated SMS/notification forwarders.
+func (s *AIService) IsNonExpenseMessage(raw string) (bool, string) {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if lower == "" {
+		return true, "Empty message"
+	}
+
+	hasDebitVerb := strings.Contains(lower, "debited") ||
+		strings.Contains(lower, "spent") ||
+		strings.Contains(lower, "paid") ||
+		strings.Contains(lower, "sent rs") ||
+		strings.Contains(lower, "sent ₹") ||
+		strings.Contains(lower, "sent inr") ||
+		strings.Contains(lower, "charged") ||
+		strings.Contains(lower, "purchase") ||
+		strings.Contains(lower, "trf to")
+
+	// 1. OTP / Verification / Security codes
+	if !hasDebitVerb && (strings.Contains(lower, "otp") ||
+		strings.Contains(lower, "one time password") ||
+		strings.Contains(lower, "verification code") ||
+		strings.Contains(lower, "security code") ||
+		strings.Contains(lower, "do not share") ||
+		strings.Contains(lower, "login code")) {
+		return true, "Ignored OTP or security verification message"
+	}
+
+	// 2. Failed / Declined / Reversed payments
+	if strings.Contains(lower, "failed") ||
+		strings.Contains(lower, "declined") ||
+		strings.Contains(lower, "unsuccessful") ||
+		strings.Contains(lower, "could not be processed") ||
+		strings.Contains(lower, "insufficient balance") ||
+		strings.Contains(lower, "transaction reversed") {
+		return true, "Ignored failed or reversed transaction alert"
+	}
+
+	// 3. Incoming credits / refunds / cashback (unless it's ICICI's "debited ...; MERCHANT credited" format)
+	if !hasDebitVerb && (strings.Contains(lower, "credited") ||
+		strings.Contains(lower, "received") ||
+		strings.Contains(lower, "refund") ||
+		strings.Contains(lower, "cashback") ||
+		strings.Contains(lower, "deposited")) {
+		return true, "Ignored incoming credit or refund alert"
+	}
+
+	// 4. Balance-only / Promotional / Bill reminder alerts with no debit action
+	if !hasDebitVerb && (strings.Contains(lower, "available balance") ||
+		strings.Contains(lower, "avl bal") ||
+		strings.Contains(lower, "min due") ||
+		strings.Contains(lower, "minimum due") ||
+		strings.Contains(lower, "pre-approved") ||
+		strings.Contains(lower, "offer expires")) {
+		return true, "Ignored balance or promotional alert"
+	}
+
+	return false, ""
+}
+
+func cleanVendorName(raw string) string {
+	v := strings.TrimSpace(raw)
+	// Convert UPI VPA like "chaipoint@okaxis" -> "Chaipoint"
+	if atIdx := strings.IndexByte(v, '@'); atIdx > 0 {
+		v = v[:atIdx]
+	}
+	v = strings.ReplaceAll(v, "_", " ")
+	v = strings.Trim(v, " .,-;:/")
+	if v == "" {
+		return "Merchant"
+	}
+	return v
+}
 
 func normalizeCurrencySymbol(sym string) string {
 	switch strings.ToUpper(strings.TrimSpace(strings.TrimSuffix(sym, "."))) {
@@ -74,13 +153,24 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		RawSummary:        text,
 	}
 
-	// Extract Currency & Amount via Regex (prefix currency, suffix currency, or plain number)
+	// Extract UPI Ref / UTR number if present
+	if m := reUPIRef.FindStringSubmatch(text); len(m) > 1 {
+		res.ExternalRef = strings.TrimSpace(m[1])
+	}
+
+	// Extract Currency & Amount via Regex (prefix currency, debit verb, suffix currency, or plain number)
 	if m := rePrefixCurrency.FindStringSubmatch(text); len(m) > 2 {
 		cleaned := strings.ReplaceAll(m[2], ",", "")
 		if val, err := strconv.ParseFloat(cleaned, 64); err == nil && val > 0 {
 			res.Amount = val
 		}
 		res.Currency = normalizeCurrencySymbol(m[1])
+	} else if m := reDebitVerbAmt.FindStringSubmatch(text); len(m) > 1 {
+		cleaned := strings.ReplaceAll(m[1], ",", "")
+		if val, err := strconv.ParseFloat(cleaned, 64); err == nil && val > 0 {
+			res.Amount = val
+		}
+		res.Currency = "INR"
 	} else if m := reSuffixCurrency.FindStringSubmatch(text); len(m) > 2 {
 		cleaned := strings.ReplaceAll(m[1], ",", "")
 		if val, err := strconv.ParseFloat(cleaned, 64); err == nil && val > 0 {
@@ -117,7 +207,7 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 
 	// Extract Vendor & Category heuristic matching
 	switch {
-	case strings.Contains(lower, "starbucks") || strings.Contains(lower, "coffee") || strings.Contains(lower, "sweetgreen") || strings.Contains(lower, "swiggy") || strings.Contains(lower, "zomato") || strings.Contains(lower, "mcdonald") || strings.Contains(lower, "restaurant") || strings.Contains(lower, "food") || strings.Contains(lower, "dinner") || strings.Contains(lower, "lunch"):
+	case strings.Contains(lower, "starbucks") || strings.Contains(lower, "coffee") || strings.Contains(lower, "sweetgreen") || strings.Contains(lower, "swiggy") || strings.Contains(lower, "zomato") || strings.Contains(lower, "blinkit") || strings.Contains(lower, "zepto") || strings.Contains(lower, "bigbasket") || strings.Contains(lower, "mcdonald") || strings.Contains(lower, "domino") || strings.Contains(lower, "chai") || strings.Contains(lower, "restaurant") || strings.Contains(lower, "food") || strings.Contains(lower, "dinner") || strings.Contains(lower, "lunch"):
 		res.SuggestedCategory = "Food & Dining"
 		switch {
 		case strings.Contains(lower, "starbucks"):
@@ -128,10 +218,22 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 			res.Vendor = "Swiggy"
 		case strings.Contains(lower, "zomato"):
 			res.Vendor = "Zomato"
+		case strings.Contains(lower, "blinkit"):
+			res.Vendor = "Blinkit"
+		case strings.Contains(lower, "zepto"):
+			res.Vendor = "Zepto"
+		case strings.Contains(lower, "bigbasket"):
+			res.Vendor = "BigBasket"
 		case strings.Contains(lower, "mcdonald"):
 			res.Vendor = "McDonald's"
+		case strings.Contains(lower, "domino"):
+			res.Vendor = "Domino's"
 		default:
-			res.Vendor = "Local Dining / Restaurant"
+			if m := reVendorPhrase.FindStringSubmatch(text); len(m) > 1 {
+				res.Vendor = cleanVendorName(m[1])
+			} else {
+				res.Vendor = "Local Dining / Restaurant"
+			}
 		}
 	case strings.Contains(lower, "aws") || strings.Contains(lower, "amazon web services") || strings.Contains(lower, "cloud") || strings.Contains(lower, "openai") || strings.Contains(lower, "github"):
 		res.SuggestedCategory = "Technology & Cloud"
@@ -157,7 +259,7 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		case strings.Contains(lower, "hulu"):
 			res.Vendor = "Hulu"
 		}
-	case strings.Contains(lower, "uber") || strings.Contains(lower, "lyft") || strings.Contains(lower, "ola") || strings.Contains(lower, "airline") || strings.Contains(lower, "flight") || strings.Contains(lower, "hotel"):
+	case strings.Contains(lower, "uber") || strings.Contains(lower, "lyft") || strings.Contains(lower, "ola") || strings.Contains(lower, "rapido") || strings.Contains(lower, "metro") || strings.Contains(lower, "irctc") || strings.Contains(lower, "airline") || strings.Contains(lower, "flight") || strings.Contains(lower, "hotel"):
 		res.SuggestedCategory = "Travel & Transport"
 		switch {
 		case strings.Contains(lower, "uber"):
@@ -166,13 +268,26 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 			res.Vendor = "Lyft"
 		case strings.Contains(lower, "ola"):
 			res.Vendor = "Ola Cabs"
+		case strings.Contains(lower, "rapido"):
+			res.Vendor = "Rapido"
+		case strings.Contains(lower, "metro"):
+			res.Vendor = "Metro Rail"
+		case strings.Contains(lower, "irctc"):
+			res.Vendor = "IRCTC"
 		default:
 			res.Vendor = "Travel & Transit Services"
 		}
-	case strings.Contains(lower, "rent") || strings.Contains(lower, "apartment") || strings.Contains(lower, "utility") || strings.Contains(lower, "electric"):
+	case strings.Contains(lower, "rent") || strings.Contains(lower, "apartment") || strings.Contains(lower, "utility") || strings.Contains(lower, "electric") || strings.Contains(lower, "jio") || strings.Contains(lower, "airtel") || strings.Contains(lower, "broadband"):
 		res.SuggestedCategory = "Housing & Utilities"
-		res.Vendor = "Property & Housing Mgmt"
-	case strings.Contains(lower, "amazon") || strings.Contains(lower, "apple") || strings.Contains(lower, "flipkart") || strings.Contains(lower, "store") || strings.Contains(lower, "target") || strings.Contains(lower, "walmart"):
+		switch {
+		case strings.Contains(lower, "jio"):
+			res.Vendor = "Jio"
+		case strings.Contains(lower, "airtel"):
+			res.Vendor = "Airtel"
+		default:
+			res.Vendor = "Property & Utilities"
+		}
+	case strings.Contains(lower, "amazon") || strings.Contains(lower, "apple") || strings.Contains(lower, "flipkart") || strings.Contains(lower, "myntra") || strings.Contains(lower, "nykaa") || strings.Contains(lower, "store") || strings.Contains(lower, "target") || strings.Contains(lower, "walmart"):
 		res.SuggestedCategory = "Shopping & Retail"
 		switch {
 		case strings.Contains(lower, "amazon"):
@@ -181,6 +296,10 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 			res.Vendor = "Apple Store"
 		case strings.Contains(lower, "flipkart"):
 			res.Vendor = "Flipkart"
+		case strings.Contains(lower, "myntra"):
+			res.Vendor = "Myntra"
+		case strings.Contains(lower, "nykaa"):
+			res.Vendor = "Nykaa"
 		case strings.Contains(lower, "target"):
 			res.Vendor = "Target"
 		case strings.Contains(lower, "walmart"):
@@ -192,11 +311,14 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		res.SuggestedCategory = "Salary & Income"
 		res.Vendor = "Income Deposit"
 	default:
-		if m := reVendorPhrase.FindStringSubmatch(text); len(m) > 1 {
-			extracted := strings.TrimSpace(m[1])
-			if extracted != "" {
-				res.Vendor = extracted
-			}
+		if m := reAxisUPIInfo.FindStringSubmatch(text); len(m) > 1 {
+			res.Vendor = cleanVendorName(m[1])
+		} else if m := reICICIVendor.FindStringSubmatch(text); len(m) > 1 {
+			res.Vendor = cleanVendorName(m[1])
+		} else if m := reVendorPhrase.FindStringSubmatch(text); len(m) > 1 {
+			res.Vendor = cleanVendorName(m[1])
+		} else if m := reFromPhrase.FindStringSubmatch(text); len(m) > 1 {
+			res.Vendor = cleanVendorName(m[1])
 		}
 	}
 
@@ -293,7 +415,12 @@ Return ONLY valid JSON. Do not include markdown code block syntax.`, rawText)
 		result.Date = time.Now().Format("2006-01-02")
 	}
 	if result.Currency == "" {
-		result.Currency = "USD"
+		result.Currency = "INR"
+	}
+	if result.ExternalRef == "" {
+		if m := reUPIRef.FindStringSubmatch(rawText); len(m) > 1 {
+			result.ExternalRef = strings.TrimSpace(m[1])
+		}
 	}
 
 	return &result, nil

@@ -1,38 +1,132 @@
 {{define "content"}}
 <div class="bank-sync-container">
-    <!-- Webhook Integration Card -->
+    <!-- Personal Auto-Sync API Key & Endpoints Card -->
     <div class="card">
         <div class="card-header-flex">
             <div>
-                <h2>Payment Apps &amp; Webhook Integrations</h2>
-                <p class="subtitle">Connect Google Pay, PhonePe, Paytm, Apple Pay, or automated SMS forwarders</p>
+                <h2>UPI &amp; Payment Auto-Sync</h2>
+                <p class="subtitle">Automatically record Google Pay, PhonePe, Paytm &amp; Bank UPI spends as you pay — with OTP filtering and duplicate protection.</p>
             </div>
-            <span class="badge badge-success">Ready</span>
+            <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
+                <a href="/download/android" class="btn btn-sm btn-primary" download="PulseMatrix-AI.apk">Download Android App (.apk)</a>
+                <span class="badge badge-success">Auto-Sync Ready</span>
+            </div>
         </div>
 
         <div class="form-grid mt-3">
             <div class="webhook-endpoint-box">
-                <label>Payment webhook endpoint</label>
+                <label>Your Personal UPI / SMS Auto-Sync URL (keep private)</label>
                 <div class="code-copy-row">
-                    <code id="paymentWebhookCode">POST /api/webhooks/payment</code>
-                    <button type="button" class="btn btn-sm btn-secondary" onclick="copyEndpointUrl('/api/webhooks/payment', this)">Copy URL</button>
+                    <code id="smsIngestCode" data-token="{{.WebhookToken}}">POST /api/v1/ingest/sms?token=••••••••</code>
+                    <button type="button" class="btn btn-sm btn-secondary" onclick="toggleTokenVisibility(this)">Show</button>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="copyPersonalSyncUrl(this)">Copy URL</button>
                 </div>
             </div>
             <div class="webhook-endpoint-box">
-                <label>SMS auto-forwarder endpoint</label>
+                <label>Personal API Token (for <code>X-API-Key</code> header)</label>
                 <div class="code-copy-row">
-                    <code id="smsIngestCode">POST /api/v1/ingest/sms</code>
-                    <button type="button" class="btn btn-sm btn-secondary" onclick="copyEndpointUrl('/api/v1/ingest/sms', this)">Copy URL</button>
+                    <code id="apiTokenCode" data-token="{{.WebhookToken}}">••••••••••••••••••••</code>
+                    <button type="button" class="btn btn-sm btn-secondary" onclick="copyRawToken(this)">Copy Token</button>
+                    <form method="POST" action="/bank-sync/rotate-token" style="display:inline;" onsubmit="return confirm('Rotate your personal webhook token? Existing phone automations using the old token will stop working until updated.');">
+                        <button type="submit" class="btn btn-sm btn-secondary">Rotate</button>
+                    </form>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- Step-by-Step Setup Guides -->
+    <div class="card">
+        <div class="card-header-flex">
+            <div>
+                <h3>Connect Your Phone (3-Minute Setup)</h3>
+                <p class="subtitle">UPI apps don't provide personal consumer webhooks. Forward your Bank Debit SMS, UPI notifications, or Bank Email alerts to your personal URL above.</p>
+            </div>
+            <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm btn-primary setup-tab-btn" data-tab="android" onclick="switchSetupTab('android', this)">Android (MacroDroid)</button>
+                <button type="button" class="btn btn-sm btn-secondary setup-tab-btn" data-tab="ios" onclick="switchSetupTab('ios', this)">iPhone (Shortcuts)</button>
+                <button type="button" class="btn btn-sm btn-secondary setup-tab-btn" data-tab="gmail" onclick="switchSetupTab('gmail', this)">Gmail (Apps Script)</button>
+            </div>
+        </div>
+
+        <!-- Android MacroDroid Guide -->
+        <div id="setupTab-android" class="setup-tab-panel mt-3">
+            <ol style="padding-left:1.25rem; line-height:1.75;">
+                <li>Install <strong>MacroDroid</strong> (free on Google Play) and tap <strong>Add Macro</strong>.</li>
+                <li><strong>Trigger</strong> (pick either or both — duplicates within 3 mins are auto-merged):
+                    <ul style="margin:0.25rem 0 0.5rem 1.25rem;">
+                        <li><em>Notification Received</em> → Select Apps: <strong>Google Pay, PhonePe, Paytm</strong></li>
+                        <li><em>SMS Received</em> → Any Number, Text Contains: <code>debited</code> (or <code>UPI</code>)</li>
+                    </ul>
+                </li>
+                <li><strong>Action</strong> → <em>Web Interactions</em> → <strong>HTTP Request</strong>:
+                    <ul style="margin:0.25rem 0 0.5rem 1.25rem;">
+                        <li>Method: <code>POST</code></li>
+                        <li>URL: <code class="live-sync-url"></code></li>
+                        <li>Content Type: <code>application/json</code></li>
+                        <li>Request Body:</li>
+                    </ul>
+                    <pre class="font-mono text-sm" style="background:var(--bg-elevated, rgba(0,0,0,0.2)); padding:0.75rem; border-radius:8px; overflow-x:auto;">{"sms": "[not_title] [notification][sms_message]", "sender": "[not_app_name][sms_name]"}</pre>
+                </li>
+                <li>Save the macro. Every UPI payment will now appear in your ledger within 1–2 seconds!</li>
+            </ol>
+        </div>
+
+        <!-- iOS Shortcuts Guide -->
+        <div id="setupTab-ios" class="setup-tab-panel mt-3 hidden">
+            <ol style="padding-left:1.25rem; line-height:1.75;">
+                <li>Open Apple's built-in <strong>Shortcuts</strong> app → <strong>Automation</strong> tab → tap <strong>+</strong>.</li>
+                <li>Choose <strong>Message</strong> → set <em>Message Contains</em> to <code>debited</code> (repeat once for <code>UPI</code> if needed) → select <strong>Run Immediately</strong>.</li>
+                <li>Add action <strong>Get Contents of URL</strong>:
+                    <ul style="margin:0.25rem 0 0.5rem 1.25rem;">
+                        <li>URL: <code class="live-sync-url"></code></li>
+                        <li>Method: <code>POST</code></li>
+                        <li>Request Body: <strong>JSON</strong> → add field <code>sms</code> = <em>Shortcut Input (Content)</em>, and field <code>sender</code> = <em>Shortcut Input (Sender)</em>.</li>
+                    </ul>
+                </li>
+                <li>Tap <strong>Done</strong>. OTPs, failed transactions, and credits are automatically ignored by the server.</li>
+            </ol>
+        </div>
+
+        <!-- Gmail Apps Script Guide -->
+        <div id="setupTab-gmail" class="setup-tab-panel mt-3 hidden">
+            <p class="text-sm text-muted" style="margin-bottom:0.75rem;">Works on both Android &amp; iPhone with zero phone apps. Go to <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → New Project → paste the code below → add a <strong>Time-driven trigger (Every 1 minute)</strong> for <code>syncBankEmails</code>.</p>
+            <div style="display:flex; justify-content:flex-end; margin-bottom:0.5rem;">
+                <button type="button" class="btn btn-sm btn-secondary" onclick="copyAppsScript(this)">Copy Apps Script</button>
+            </div>
+            <pre id="gmailAppsScriptCode" class="font-mono text-sm" style="background:var(--bg-elevated, rgba(0,0,0,0.2)); padding:0.85rem; border-radius:8px; overflow-x:auto; max-height:300px;"></pre>
         </div>
     </div>
 
     <!-- Simulators -->
     <div class="charts-row">
         <div class="card flex-1">
-            <h3>Test Payment Webhook</h3>
-            <p class="subtitle">Send a sample structured payload from a UPI or card payment app.</p>
+            <h3>Test UPI / Bank SMS Parser</h3>
+            <p class="subtitle">Test real Indian bank UPI SMS, GPay/PhonePe notifications, duplicate merging, and OTP filtering.</p>
+
+            <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-top:0.75rem;">
+                <button type="button" class="btn btn-sm btn-secondary" onclick="fillSampleSMS('hdfc')">HDFC UPI SMS</button>
+                <button type="button" class="btn btn-sm btn-secondary" onclick="fillSampleSMS('sbi')">SBI UPI SMS</button>
+                <button type="button" class="btn btn-sm btn-secondary" onclick="fillSampleSMS('gpay')">GPay Notification</button>
+                <button type="button" class="btn btn-sm btn-secondary" onclick="fillSampleSMS('otp')">OTP (Ignored)</button>
+            </div>
+
+            <div class="form-group mt-3">
+                <label>Sample SMS or notification text</label>
+                <textarea id="smsText" class="form-control" rows="4">Sent Rs.380.00 From HDFC Bank A/C *1234 To Swiggy On 29/12/26 Ref 436312345678</textarea>
+            </div>
+            <div class="form-group">
+                <label>Sender / App</label>
+                <input type="text" id="smsSender" class="form-control" value="Google Pay / HDFC Bank">
+            </div>
+
+            <button type="button" class="btn btn-primary btn-block mt-3" onclick="triggerSMSSimulator()">Parse &amp; ingest alert</button>
+            <div id="smsResultBox" class="ai-preview-box mt-3 hidden"></div>
+        </div>
+
+        <div class="card flex-1">
+            <h3>Test Structured Payment Webhook</h3>
+            <p class="subtitle">Send a structured JSON payload directly to <code>POST /api/webhooks/payment</code>.</p>
 
             <div class="form-group mt-3">
                 <label>Payment app</label>
@@ -65,23 +159,6 @@
 
             <button type="button" class="btn btn-primary btn-block mt-3" onclick="triggerPaymentAppSimulator()">Send test payload</button>
             <div id="payAppResultBox" class="ai-preview-box mt-3 hidden"></div>
-        </div>
-
-        <div class="card flex-1">
-            <h3>Test Bank SMS Parser</h3>
-            <p class="subtitle">Parse an incoming payment SMS alert directly into your ledger.</p>
-
-            <div class="form-group mt-3">
-                <label>Sample SMS alert</label>
-                <textarea id="smsText" class="form-control" rows="4">Paid Rs 450.00 to Starbucks Coffee via Google Pay UPI on 25-Sep-2026 ref 9981273</textarea>
-            </div>
-            <div class="form-group">
-                <label>Sender</label>
-                <input type="text" id="smsSender" class="form-control" value="Google Pay / HDFC Bank">
-            </div>
-
-            <button type="button" class="btn btn-primary btn-block mt-3" onclick="triggerSMSSimulator()">Parse &amp; ingest SMS</button>
-            <div id="smsResultBox" class="ai-preview-box mt-3 hidden"></div>
         </div>
     </div>
 
@@ -119,21 +196,127 @@
 </div>
 
 <script>
+let tokenVisible = false;
+
+function getPersonalSyncUrl() {
+    const token = document.getElementById('smsIngestCode')?.dataset.token || '';
+    return window.location.origin + '/api/v1/ingest/sms?token=' + encodeURIComponent(token);
+}
+
+function getMaskedSyncUrl() {
+    return window.location.origin + '/api/v1/ingest/sms?token=••••••••••••';
+}
+
 document.addEventListener('DOMContentLoaded', () => {
-    const origin = window.location.origin;
-    const payEl = document.getElementById('paymentWebhookCode');
     const smsEl = document.getElementById('smsIngestCode');
-    if (payEl) payEl.textContent = 'POST ' + origin + '/api/webhooks/payment';
-    if (smsEl) smsEl.textContent = 'POST ' + origin + '/api/v1/ingest/sms';
+    if (smsEl) smsEl.textContent = 'POST ' + getMaskedSyncUrl();
+
+    const syncUrl = getPersonalSyncUrl();
+    document.querySelectorAll('.live-sync-url').forEach(el => {
+        el.textContent = syncUrl;
+    });
+
+    const scriptEl = document.getElementById('gmailAppsScriptCode');
+    if (scriptEl) {
+        scriptEl.textContent = `function syncBankEmails() {
+  const WEBHOOK_URL = "${syncUrl}";
+  const query = 'is:unread (debited OR "UPI" OR "spent on") newer_than:1d';
+  const threads = GmailApp.search(query, 0, 10);
+
+  for (const thread of threads) {
+    for (const msg of thread.getMessages()) {
+      if (!msg.isUnread()) continue;
+      const payload = {
+        sms: msg.getSubject() + " " + msg.getPlainBody().slice(0, 600),
+        sender: msg.getFrom()
+      };
+      UrlFetchApp.fetch(WEBHOOK_URL, {
+        method: "post",
+        contentType: "application/json",
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true
+      });
+      msg.markRead();
+    }
+  }
+}`;
+    }
 });
 
-function copyEndpointUrl(path, btn) {
-    const fullUrl = window.location.origin + path;
-    navigator.clipboard.writeText(fullUrl).then(() => {
+function toggleTokenVisibility(btn) {
+    tokenVisible = !tokenVisible;
+    const smsEl = document.getElementById('smsIngestCode');
+    const tokEl = document.getElementById('apiTokenCode');
+    const token = smsEl?.dataset.token || '';
+    if (tokenVisible) {
+        smsEl.textContent = 'POST ' + getPersonalSyncUrl();
+        tokEl.textContent = token;
+        btn.textContent = 'Hide';
+    } else {
+        smsEl.textContent = 'POST ' + getMaskedSyncUrl();
+        tokEl.textContent = '••••••••••••••••••••';
+        btn.textContent = 'Show';
+    }
+}
+
+function copyPersonalSyncUrl(btn) {
+    navigator.clipboard.writeText(getPersonalSyncUrl()).then(() => {
         const orig = btn.textContent;
         btn.textContent = 'Copied';
         setTimeout(() => { btn.textContent = orig; }, 1600);
     });
+}
+
+function copyRawToken(btn) {
+    const token = document.getElementById('apiTokenCode')?.dataset.token || '';
+    navigator.clipboard.writeText(token).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+    });
+}
+
+function copyAppsScript(btn) {
+    const code = document.getElementById('gmailAppsScriptCode')?.textContent || '';
+    navigator.clipboard.writeText(code).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+    });
+}
+
+function switchSetupTab(tabName, btn) {
+    document.querySelectorAll('.setup-tab-panel').forEach(p => p.classList.add('hidden'));
+    const target = document.getElementById('setupTab-' + tabName);
+    if (target) target.classList.remove('hidden');
+
+    document.querySelectorAll('.setup-tab-btn').forEach(b => {
+        b.classList.remove('btn-primary');
+        b.classList.add('btn-secondary');
+    });
+    if (btn) {
+        btn.classList.remove('btn-secondary');
+        btn.classList.add('btn-primary');
+    }
+}
+
+function fillSampleSMS(kind) {
+    const ref = String(436300000000 + Math.floor(Math.random() * 89999999));
+    const textEl = document.getElementById('smsText');
+    const senderEl = document.getElementById('smsSender');
+    if (kind === 'hdfc') {
+        textEl.value = `Sent Rs.380.00 From HDFC Bank A/C *1234 To Swiggy On 29/12/26 Ref ${ref}`;
+        senderEl.value = 'HDFC Bank / UPI';
+    } else if (kind === 'sbi') {
+        textEl.value = `Dear UPI user A/C X5678 debited by 245.50 on date 29Dec26 trf to ZOMATO Refno ${ref}`;
+        senderEl.value = 'SBI / UPI';
+    } else if (kind === 'gpay') {
+        textEl.value = `Paid ₹150.00 to Chai Point via Google Pay`;
+        senderEl.value = 'Google Pay';
+    } else if (kind === 'otp') {
+        textEl.value = `482910 is your OTP for HDFC Bank UPI transaction. Do not share with anyone.`;
+        senderEl.value = 'HDFCBK';
+    }
 }
 
 function escapeResultHtml(str) {
@@ -180,7 +363,7 @@ async function triggerSMSSimulator() {
 
     const resBox = document.getElementById('smsResultBox');
     resBox.classList.remove('hidden');
-    resBox.textContent = 'Parsing SMS…';
+    resBox.textContent = 'Parsing alert…';
 
     try {
         const res = await fetch('/api/v1/ingest/sms', {
