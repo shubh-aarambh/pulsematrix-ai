@@ -10,6 +10,10 @@
             <span class="text-muted">Volume ({{.CurrencyCode}})</span>
             <strong class="font-mono">{{dispMoney .TotalVolume .DisplayRate .CurrencySymbol}}</strong>
         </div>
+        <a href="/transactions{{if ne .TypeFilter "income"}}?type=income{{end}}" class="summary-pill summary-pill-link {{if eq .TypeFilter "income"}}pill-warning-active{{end}}">
+            <span class="text-muted">Credits</span>
+            <strong class="font-mono text-success">{{.CreditCount}}{{if eq .TypeFilter "income"}} (Only){{end}}</strong>
+        </a>
         <a href="/transactions{{if not .OnlyAnomalies}}?anomaly=1{{end}}" class="summary-pill summary-pill-link {{if .OnlyAnomalies}}pill-warning-active{{end}}">
             <span class="text-muted">Flagged</span>
             <strong class="font-mono {{if gt .AnomalyCount 0}}text-warning{{else}}text-success{{end}}">{{.AnomalyCount}}{{if .OnlyAnomalies}} (Filtered){{end}}</strong>
@@ -94,7 +98,13 @@
                         <td><span class="badge badge-ghost">{{.PaymentMethod}}</span></td>
                         <td><span class="source-badge">{{.Source}}</span></td>
                         <td class="nowrap" style="text-align:right;"><span class="font-mono text-sm text-muted">{{printf "%.2f" .OriginalAmount}} {{.OriginalCurrency}}</span></td>
-                        <td class="nowrap" style="text-align:right;"><span class="text-bold font-mono">{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}</span></td>
+                        <td class="nowrap" style="text-align:right;">
+                            {{if eq .CategoryType "income"}}
+                            <span class="text-bold font-mono text-success">+{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}</span>
+                            {{else}}
+                            <span class="text-bold font-mono">{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}</span>
+                            {{end}}
+                        </td>
                         <td style="text-align:right;">
                             <div class="inline-actions">
                                 <button type="button" class="btn btn-sm btn-secondary"
@@ -135,7 +145,9 @@
                     <div class="tx-mc-vendor">{{.Vendor}}</div>
                     <div class="tx-mc-date font-mono">{{formatDate .Date}}</div>
                 </div>
-                <div class="tx-mc-amount font-mono">{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}</div>
+                <div class="tx-mc-amount font-mono {{if eq .CategoryType "income"}}text-success{{end}}">
+                    {{if eq .CategoryType "income"}}+{{end}}{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}
+                </div>
             </div>
 
             {{if .Description}}
@@ -143,6 +155,7 @@
             {{end}}
 
             <div class="tx-mc-tags">
+                {{if eq .CategoryType "income"}}<span class="badge badge-success">Credit</span>{{end}}
                 <span class="cat-pill" {{safeBorderStyle .CategoryColor}}>{{.CategoryName}}</span>
                 <span class="badge badge-ghost">{{.PaymentMethod}}</span>
             </div>

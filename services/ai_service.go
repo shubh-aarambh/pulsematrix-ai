@@ -208,14 +208,16 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		res.PaymentMethod = "Bank Transfer"
 	}
 
-	// Detect incoming credit / received / refund / cashback (when NOT a debit message like ICICI "debited ...; MERCHANT credited")
-	isDebitMsg := strings.Contains(lower, "debited") || strings.Contains(lower, "spent") ||
+	// Detect incoming credit / received / refund / cashback / "paid you" / "sent you"
+	isPaidToMe := strings.Contains(lower, "paid you") || strings.Contains(lower, "sent you") ||
+		strings.Contains(lower, "received from") || strings.Contains(lower, "you received")
+	isDebitMsg := !isPaidToMe && (strings.Contains(lower, "debited") || strings.Contains(lower, "spent") ||
 		strings.Contains(lower, "paid") || strings.Contains(lower, "sent rs") ||
 		strings.Contains(lower, "sent ₹") || strings.Contains(lower, "sent inr") ||
-		strings.Contains(lower, "trf to")
-	isCreditMsg := !isDebitMsg && (strings.Contains(lower, "credited") ||
+		strings.Contains(lower, "trf to"))
+	isCreditMsg := isPaidToMe || (!isDebitMsg && (strings.Contains(lower, "credited") ||
 		strings.Contains(lower, "received") || strings.Contains(lower, "refund") ||
-		strings.Contains(lower, "cashback") || strings.Contains(lower, "deposited"))
+		strings.Contains(lower, "cashback") || strings.Contains(lower, "deposited")))
 
 	if isCreditMsg {
 		res.SuggestedCategory = "Salary & Income"
@@ -223,6 +225,15 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 			res.Vendor = cleanVendorName(m[1])
 		} else if m := reMultilineTo.FindStringSubmatch(text); len(m) > 1 {
 			res.Vendor = cleanVendorName(m[1])
+		} else if isPaidToMe {
+			// e.g. "Rahul paid you ₹500"
+			if idx := strings.Index(lower, " paid you"); idx > 0 {
+				res.Vendor = cleanVendorName(text[:idx])
+			} else if idx := strings.Index(lower, " sent you"); idx > 0 {
+				res.Vendor = cleanVendorName(text[:idx])
+			} else {
+				res.Vendor = "Incoming Credit"
+			}
 		} else {
 			res.Vendor = "Incoming Credit"
 		}
@@ -370,19 +381,20 @@ func (s *AIService) callGeminiParser(rawText string) (*models.AIParsedReceipt, e
 	}
 	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, s.cfg.GeminiAPIKey)
 
-	prompt := fmt.Sprintf(`You are a financial receipt parser. Extract data from this raw receipt/expense text into a valid JSON object matching this schema:
+	prompt := fmt.Sprintf(`You are a financial receipt and bank alert parser. Extract data from this raw receipt/SMS/email text into a valid JSON object matching this schema:
 {
-  "vendor": "String",
+  "vendor": "String (merchant name for debits, or sender/payer name for credits)",
   "amount": Float,
-  "currency": "USD/EUR/INR/GBP",
+  "currency": "INR/USD/EUR/GBP",
   "suggestedCategory": "Salary & Income|Housing & Utilities|Food & Dining|Technology & Cloud|Travel & Transport|Shopping & Retail|Subscriptions & SaaS|Investments & Crypto|Miscellaneous",
   "date": "YYYY-MM-DD",
-  "paymentMethod": "Credit Card|Debit Card|Apple Pay|UPI|Bank Transfer",
+  "paymentMethod": "Google Pay / UPI|PhonePe / UPI|Paytm / UPI|slice / UPI|Credit Card|Debit Card|UPI|Bank Transfer",
   "confidenceScore": Float (0.0 to 1.0),
   "isAnomaly": Boolean,
   "anomalyReason": "String",
   "rawSummary": "Brief summary"
 }
+IMPORTANT: If the message indicates money RECEIVED / CREDITED / REFUND / CASHBACK / "paid you" (and is NOT a debit from the user's account), ALWAYS set "suggestedCategory" to "Salary & Income".
 
 Raw Text:
 "%s"

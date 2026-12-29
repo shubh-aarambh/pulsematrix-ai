@@ -444,16 +444,23 @@ func (h *BankSyncHandler) SMSIngestionAPI(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	// 2. Deduplicate GPay/PhonePe notification + Bank SMS arriving within 3 minutes for the same amount
+	// 2. Deduplicate GPay/PhonePe notification + Bank SMS arriving within 3 minutes for the same amount & direction (debit vs credit)
+	txDirectionType := "expense"
+	if strings.EqualFold(parsed.SuggestedCategory, "Salary & Income") {
+		txDirectionType = "income"
+	}
 	var recentID int64
 	var recentRef string
 	if err := h.DB.QueryRow(`
-		SELECT id, COALESCE(external_ref, '') FROM transactions
-		WHERE user_id = ? AND ABS(original_amount - ?) < 0.01 AND date = ?
-		  AND source IN ('sms_auto_sync', 'payment_app_api')
-		  AND created_at >= datetime('now', '-3 minutes')
-		ORDER BY id DESC LIMIT 1`,
-		userID, parsed.Amount, parsed.Date,
+		SELECT t.id, COALESCE(t.external_ref, '')
+		FROM transactions t
+		LEFT JOIN categories c ON t.category_id = c.id
+		WHERE t.user_id = ? AND ABS(t.original_amount - ?) < 0.01 AND t.date = ?
+		  AND COALESCE(c.type, 'expense') = ?
+		  AND t.source IN ('sms_auto_sync', 'payment_app_api', 'gmail_auto_sync')
+		  AND t.created_at >= datetime('now', '-3 minutes')
+		ORDER BY t.id DESC LIMIT 1`,
+		userID, parsed.Amount, parsed.Date, txDirectionType,
 	).Scan(&recentID, &recentRef); err == nil && recentID > 0 {
 		if recentRef == "" && parsed.ExternalRef != "" {
 			_, _ = h.DB.Exec(`UPDATE transactions SET external_ref = ? WHERE id = ?`, parsed.ExternalRef, recentID)

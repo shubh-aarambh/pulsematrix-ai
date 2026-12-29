@@ -60,6 +60,7 @@ type Transaction struct {
 	CategoryName     string    `json:"categoryName"`
 	CategoryIcon     string    `json:"categoryIcon"`
 	CategoryColor    string    `json:"categoryColor"`
+	CategoryType     string    `json:"categoryType"` // expense | income | investment
 	Amount           float64   `json:"amount"`           // Normalized in base currency
 	OriginalAmount   float64   `json:"originalAmount"`   // In original spent currency
 	OriginalCurrency string    `json:"originalCurrency"` // USD, EUR, INR, etc.

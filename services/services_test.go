@@ -87,6 +87,13 @@ func TestIndianBankUPISMSAndNonExpenseFiltering(t *testing.T) {
 	if parsedSlice.Amount != 1.0 || parsedSlice.Currency != "INR" || parsedSlice.ExternalRef != "477773481499" || parsedSlice.Vendor != "SHUBH SHUKLA" || parsedSlice.PaymentMethod != "slice / UPI" {
 		t.Errorf("unexpected slice email parse: %+v", parsedSlice)
 	}
+
+	// 8. GPay incoming credit notification ("paid you")
+	gpayCredit := "Rahul Sharma paid you ₹250.00"
+	parsedGpayCredit, _ := ai.ParseReceiptOrText(gpayCredit)
+	if parsedGpayCredit.Amount != 250.0 || parsedGpayCredit.SuggestedCategory != "Salary & Income" || parsedGpayCredit.Vendor != "Rahul Sharma" {
+		t.Errorf("unexpected GPay credit parse: %+v", parsedGpayCredit)
+	}
 }
 
 func TestCurrencyConversionAndSymbols(t *testing.T) {

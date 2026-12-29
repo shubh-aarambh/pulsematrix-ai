@@ -194,14 +194,21 @@ func (g *GmailSyncService) SyncUser(userID int64, emailAddr, appPassword string)
 			}
 		}
 
-		// Deduplicate against an SMS/notification logged within 5 minutes for the same amount
+		// Deduplicate against an SMS/notification logged within 5 minutes for the same amount & direction (debit vs credit)
+		txDirectionType := "expense"
+		if strings.EqualFold(parsed.SuggestedCategory, "Salary & Income") {
+			txDirectionType = "income"
+		}
 		var recentID int64
 		if err := g.DB.QueryRow(`
-			SELECT id FROM transactions
-			WHERE user_id = ? AND ABS(original_amount - ?) < 0.01 AND date = ?
-			  AND source IN ('sms_auto_sync', 'payment_app_api', 'gmail_auto_sync')
-			  AND created_at >= datetime('now', '-5 minutes')
-			LIMIT 1`, userID, parsed.Amount, parsed.Date).Scan(&recentID); err == nil && recentID > 0 {
+			SELECT t.id
+			FROM transactions t
+			LEFT JOIN categories c ON t.category_id = c.id
+			WHERE t.user_id = ? AND ABS(t.original_amount - ?) < 0.01 AND t.date = ?
+			  AND COALESCE(c.type, 'expense') = ?
+			  AND t.source IN ('sms_auto_sync', 'payment_app_api', 'gmail_auto_sync')
+			  AND t.created_at >= datetime('now', '-5 minutes')
+			LIMIT 1`, userID, parsed.Amount, parsed.Date, txDirectionType).Scan(&recentID); err == nil && recentID > 0 {
 			summary.Skipped++
 			continue
 		}

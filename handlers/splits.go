@@ -36,9 +36,17 @@ func (h *SplitsHandler) Show(w http.ResponseWriter, r *http.Request) {
 		WHERE user_id = ?
 		ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, due_date ASC, id DESC`, userID)
 
+	type PersonBalance struct {
+		Name    string
+		Net     float64
+		Pending int
+	}
+
 	var splits []models.SplitExpense
 	var owedToMe, iOwe float64
-	var pendingCount int
+	var pendingCount, settledCount int
+	personMap := make(map[string]*PersonBalance)
+	var personOrder []string
 
 	if err == nil {
 		defer rows.Close()
@@ -48,23 +56,42 @@ func (h *SplitsHandler) Show(w http.ResponseWriter, r *http.Request) {
 				splits = append(splits, sp)
 				if sp.Status == "pending" {
 					pendingCount++
+					key := strings.ToLower(strings.TrimSpace(sp.PersonName))
+					pb, ok := personMap[key]
+					if !ok {
+						pb = &PersonBalance{Name: sp.PersonName}
+						personMap[key] = pb
+						personOrder = append(personOrder, key)
+					}
+					pb.Pending++
 					if sp.Direction == "owed_to_me" {
 						owedToMe += sp.Amount
+						pb.Net += sp.Amount
 					} else {
 						iOwe += sp.Amount
+						pb.Net -= sp.Amount
 					}
+				} else {
+					settledCount++
 				}
 			}
 		}
 	}
 
-	viewCtx["Title"] = "Split-Bill & Shared Ledger"
+	var people []PersonBalance
+	for _, k := range personOrder {
+		people = append(people, *personMap[k])
+	}
+
+	viewCtx["Title"] = "Shared Bills"
 	viewCtx["ActivePage"] = "splits"
 	viewCtx["Splits"] = splits
+	viewCtx["People"] = people
 	viewCtx["OwedToMe"] = owedToMe
 	viewCtx["IOwe"] = iOwe
 	viewCtx["NetSplitBalance"] = owedToMe - iOwe
 	viewCtx["PendingCount"] = pendingCount
+	viewCtx["SettledCount"] = settledCount
 	viewCtx["FlashSuccess"] = r.URL.Query().Get("success")
 	viewCtx["Error"] = r.URL.Query().Get("error")
 

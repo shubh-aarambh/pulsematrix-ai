@@ -31,10 +31,11 @@ func (h *TransactionHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	search := strings.TrimSpace(r.URL.Query().Get("q"))
 	catFilter := strings.TrimSpace(r.URL.Query().Get("category"))
+	typeFilter := strings.TrimSpace(r.URL.Query().Get("type")) // "" | "income" | "expense"
 	onlyAnomalies := r.URL.Query().Get("anomaly") == "1"
 
 	query := `
-		SELECT t.id, t.category_id, t.amount, t.original_amount, t.original_currency, t.exchange_rate, t.vendor, t.description, t.date, t.source, t.payment_method, t.is_recurring, t.is_anomaly, t.anomaly_reason, COALESCE(c.name, 'Miscellaneous'), COALESCE(c.icon, '📦'), COALESCE(c.color, '#64748b')
+		SELECT t.id, t.category_id, t.amount, t.original_amount, t.original_currency, t.exchange_rate, t.vendor, t.description, t.date, t.source, t.payment_method, t.is_recurring, t.is_anomaly, t.anomaly_reason, COALESCE(c.name, 'Miscellaneous'), COALESCE(c.icon, '📦'), COALESCE(c.color, '#64748b'), COALESCE(c.type, 'expense')
 		FROM transactions t
 		LEFT JOIN categories c ON t.category_id = c.id
 		WHERE t.user_id = ?`
@@ -52,6 +53,12 @@ func (h *TransactionHandler) List(w http.ResponseWriter, r *http.Request) {
 		args = append(args, catFilter)
 	}
 
+	if typeFilter == "income" {
+		query += ` AND COALESCE(c.type, 'expense') = 'income'`
+	} else if typeFilter == "expense" {
+		query += ` AND COALESCE(c.type, 'expense') != 'income'`
+	}
+
 	if onlyAnomalies {
 		query += ` AND t.is_anomaly = 1`
 	}
@@ -61,6 +68,7 @@ func (h *TransactionHandler) List(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(query, args...)
 	var transactions []models.Transaction
 	var anomalyCount int
+	var creditCount int
 	var totalVolume float64
 
 	if err == nil {
@@ -71,12 +79,15 @@ func (h *TransactionHandler) List(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(
 				&tx.ID, &tx.CategoryID, &tx.Amount, &tx.OriginalAmount, &tx.OriginalCurrency, &tx.ExchangeRate,
 				&tx.Vendor, &tx.Description, &tx.Date, &tx.Source, &tx.PaymentMethod,
-				&isRec, &isAnom, &tx.AnomalyReason, &tx.CategoryName, &tx.CategoryIcon, &tx.CategoryColor,
+				&isRec, &isAnom, &tx.AnomalyReason, &tx.CategoryName, &tx.CategoryIcon, &tx.CategoryColor, &tx.CategoryType,
 			); err == nil {
 				tx.IsRecurring = isRec == 1
 				tx.IsAnomaly = isAnom == 1
 				if tx.IsAnomaly {
 					anomalyCount++
+				}
+				if tx.CategoryType == "income" {
+					creditCount++
 				}
 				totalVolume += tx.Amount
 				transactions = append(transactions, tx)
@@ -89,9 +100,11 @@ func (h *TransactionHandler) List(w http.ResponseWriter, r *http.Request) {
 	viewCtx["Transactions"] = transactions
 	viewCtx["TxCount"] = len(transactions)
 	viewCtx["AnomalyCount"] = anomalyCount
+	viewCtx["CreditCount"] = creditCount
 	viewCtx["TotalVolume"] = totalVolume
 	viewCtx["Search"] = search
 	viewCtx["CatFilter"] = catFilter
+	viewCtx["TypeFilter"] = typeFilter
 	viewCtx["OnlyAnomalies"] = onlyAnomalies
 	viewCtx["FlashSuccess"] = r.URL.Query().Get("success")
 	viewCtx["Error"] = r.URL.Query().Get("error")
