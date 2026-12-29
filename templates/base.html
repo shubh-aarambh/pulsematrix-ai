@@ -551,7 +551,7 @@
                 var okBtn = document.getElementById('pmConfirmOkBtn');
                 okBtn.textContent = okLabel || 'Delete';
                 pendingConfirmFn = onConfirm;
-                modal.classList.add('open');
+                modal.style.display = 'flex';
             };
             window.pmConfirmForm = function(e, form, title, message, okLabel) {
                 if (e) e.preventDefault();
@@ -562,7 +562,7 @@
             };
             window.closePmConfirm = function() {
                 var modal = document.getElementById('pmConfirmModal');
-                if (modal) modal.classList.remove('open');
+                if (modal) modal.style.display = 'none';
                 pendingConfirmFn = null;
             };
             var okBtn = document.getElementById('pmConfirmOkBtn');

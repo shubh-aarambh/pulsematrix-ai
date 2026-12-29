@@ -157,6 +157,16 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS gmail_integrations (
+    user_id       INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    email         TEXT NOT NULL DEFAULT '',
+    app_password  TEXT NOT NULL DEFAULT '',
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    last_sync_at  TEXT DEFAULT '',
+    last_error    TEXT DEFAULT '',
+    updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_cat       ON transactions(category_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_vendor    ON transactions(user_id, vendor);

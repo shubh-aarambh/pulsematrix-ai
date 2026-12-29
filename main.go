@@ -96,7 +96,9 @@ func main() {
 	aiService := services.NewAIService(cfg)
 	currencyService := services.NewCurrencyService(cfg)
 	intelService := services.NewIntelligenceService(database)
+	gmailSyncService := services.NewGmailSyncService(database, aiService, currencyService)
 	workerService := services.NewWorkerService(database, currencyService, metricsService)
+	workerService.SetGmailSync(gmailSyncService)
 
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
 	defer cancelWorkers()
@@ -290,7 +292,7 @@ func main() {
 	analyticsH := &handlers.AnalyticsHandler{DB: database, Templates: analyticsTmpl, IntelService: intelService, CurrencyService: currencyService}
 	subH := &handlers.SubscriptionsHandler{DB: database, Templates: subTmpl, CurrencyService: currencyService}
 	aiH := handlers.NewAIHandler(database, aiService, intelService, currencyService, aiAdvisorTmpl)
-	bankH := handlers.NewBankSyncHandler(database, bankSyncTmpl, aiService, currencyService, metricsService, cfg.JWTSecret, cfg.WebhookSecret)
+	bankH := handlers.NewBankSyncHandler(database, bankSyncTmpl, aiService, currencyService, metricsService, gmailSyncService, cfg.JWTSecret, cfg.WebhookSecret)
 	adminH := handlers.NewAdminHandler(database, adminTmpl, currencyService, metricsService, workerService)
 
 	r := mux.NewRouter()
@@ -420,6 +422,9 @@ func main() {
 	authed.HandleFunc("/ai-advisor", aiH.ShowAdvisor).Methods("GET")
 	authed.HandleFunc("/bank-sync", bankH.Show).Methods("GET")
 	authed.HandleFunc("/bank-sync/rotate-token", bankH.RotateToken).Methods("POST")
+	authed.HandleFunc("/bank-sync/gmail/connect", bankH.ConnectGmail).Methods("POST")
+	authed.HandleFunc("/bank-sync/gmail/sync", bankH.SyncGmailNow).Methods("POST")
+	authed.HandleFunc("/bank-sync/gmail/disconnect", bankH.DisconnectGmail).Methods("POST")
 	authed.HandleFunc("/api/user/webhook-token", bankH.GetWebhookTokenAPI).Methods("GET")
 	authed.HandleFunc("/settings/update", authH.UpdateSettings).Methods("POST")
 	authed.HandleFunc("/settings/currency", authH.SwitchCurrency).Methods("POST")

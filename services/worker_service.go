@@ -13,9 +13,10 @@ import (
 // WorkerService runs asynchronous background jobs (statistical anomaly scanning,
 // subscription renewal watchdog, and live FX cache warming) with graceful cancellation.
 type WorkerService struct {
-	db      *db.DB
-	fx      *CurrencyService
-	metrics *MetricsService
+	db        *db.DB
+	fx        *CurrencyService
+	metrics   *MetricsService
+	gmailSync *GmailSyncService
 }
 
 func NewWorkerService(database *db.DB, fx *CurrencyService, metrics *MetricsService) *WorkerService {
@@ -24,6 +25,10 @@ func NewWorkerService(database *db.DB, fx *CurrencyService, metrics *MetricsServ
 		fx:      fx,
 		metrics: metrics,
 	}
+}
+
+func (w *WorkerService) SetGmailSync(gs *GmailSyncService) {
+	w.gmailSync = gs
 }
 
 // Start launches background workers and stops cleanly when ctx is cancelled.
@@ -53,6 +58,23 @@ func (w *WorkerService) Start(ctx context.Context) {
 				w.RunCycle()
 			case <-ctx.Done():
 				log.Println("🛑 Background worker stopped gracefully")
+				return
+			}
+		}
+	}()
+
+	// Dedicated 2-minute Gmail Bank/UPI email auto-sync loop
+	go func() {
+		gmailTicker := time.NewTicker(2 * time.Minute)
+		defer gmailTicker.Stop()
+
+		for {
+			select {
+			case <-gmailTicker.C:
+				if w.gmailSync != nil {
+					w.gmailSync.SyncAllEnabledUsers()
+				}
+			case <-ctx.Done():
 				return
 			}
 		}

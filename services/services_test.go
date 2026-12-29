@@ -44,9 +44,14 @@ func TestIndianBankUPISMSAndNonExpenseFiltering(t *testing.T) {
 		t.Errorf("expected failed payment to be ignored")
 	}
 
-	// 3. Incoming credit should be ignored
-	if ignore, _ := ai.IsNonExpenseMessage("Rs 1500.00 credited to your A/c XX1234 via UPI from Rahul."); !ignore {
-		t.Errorf("expected incoming credit to be ignored")
+	// 3. Incoming credit should be ALLOWED and parsed as Salary & Income!
+	creditMsg := "Rs 1500.00 credited to your A/c XX1234 via UPI from Rahul Ref 436355667788"
+	if ignore, reason := ai.IsNonExpenseMessage(creditMsg); ignore {
+		t.Errorf("expected incoming credit NOT to be ignored, got: %s", reason)
+	}
+	parsedCredit, _ := ai.ParseReceiptOrText(creditMsg)
+	if parsedCredit.Amount != 1500.0 || parsedCredit.SuggestedCategory != "Salary & Income" || parsedCredit.Vendor != "Rahul" || parsedCredit.ExternalRef != "436355667788" {
+		t.Errorf("unexpected credit parse: %+v", parsedCredit)
 	}
 
 	// 4. ICICI debit format (contains "credited" for merchant) MUST NOT be ignored

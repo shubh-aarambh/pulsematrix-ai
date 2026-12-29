@@ -39,18 +39,19 @@ func (s *AIService) ParseReceiptOrText(rawText string) (*models.AIParsedReceipt,
 var (
 	rePrefixCurrency = regexp.MustCompile(`(?i)(\$|₹|€|£|Rs\.?|INR|USD|EUR|GBP|CAD|AUD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)`)
 	reSuffixCurrency = regexp.MustCompile(`(?i)([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(USD|INR|EUR|GBP|CAD|AUD|Rs\.?)`)
-	reDebitVerbAmt   = regexp.MustCompile(`(?i)\b(?:debited\s+(?:by|for|with)|spent|paid|sent|charged|purchase\s+of)\s+(?:Rs\.?|INR|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)`)
+	reDebitVerbAmt   = regexp.MustCompile(`(?i)\b(?:debited\s+(?:by|for|with)|credited\s+(?:by|for|with)|received|spent|paid|sent|charged|purchase\s+of)\s+(?:Rs\.?|INR|₹|\$|€|£)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)`)
 	rePlainAmount    = regexp.MustCompile(`([0-9]+(?:\.[0-9]{1,2})?)`)
 	reUPIRef         = regexp.MustCompile(`(?i)(?:upi\s*ref(?:\s*no\.?)?|utr(?:\s*no\.?)?|ref(?:\s*no\.?)?|rrn|upi)[:\s#-]*([0-9]{9,18})`)
 	reICICIVendor    = regexp.MustCompile(`(?i);\s*([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)\s+credited\b`)
 	reAxisUPIInfo    = regexp.MustCompile(`(?i)UPI/[A-Z0-9]+/[0-9]+/([A-Za-z0-9 &'.@_-]{2,40})`)
-	reMultilineTo    = regexp.MustCompile(`(?im)^\s*(?:to|merchant|payee|paid\s+to)\s*[:\t ]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,45}?)\s*$`)
+	reMultilineTo    = regexp.MustCompile(`(?im)^\s*(?:to|from|merchant|payee|paid\s+to|received\s+from)\s*[:\t ]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,45}?)\s*$`)
 	reVendorPhrase   = regexp.MustCompile(`(?i)(?:\btrf\s+to\b|\bto\s+vpa\b|\bpaid\s+to\b|\bto\b|\bat\b)[ \t]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:[ \t]+(?:via|on|for|using|with|ref|refno|utr|rrn|upi|today|yesterday|from|a/c|acct|best|team)\b|[.,;\r\n]|$)`)
-	reFromPhrase     = regexp.MustCompile(`(?i)\bfrom\b[ \t]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:[ \t]+(?:via|on|for|using|with|ref|refno|utr|rrn|upi|today|yesterday|a/c|acct)\b|[.,;\r\n]|$)`)
+	reFromPhrase     = regexp.MustCompile(`(?i)(?:\breceived\s+from\b|\bcredited\s+by\b|\bfrom\b)[ \t]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:[ \t]+(?:via|on|for|using|with|ref|refno|utr|rrn|upi|today|yesterday|a/c|acct|in|to)\b|[.,;\r\n]|$)`)
 )
 
-// IsNonExpenseMessage detects OTPs, failed transactions, incoming credits/refunds,
-// and promotional/balance alerts that should be ignored by automated SMS/notification forwarders.
+// IsNonExpenseMessage detects OTPs, failed transactions, and promotional/balance alerts
+// that should be ignored by automated SMS/notification/email forwarders.
+// Both debited (expense) AND credited (income/refund) transactions are allowed through!
 func (s *AIService) IsNonExpenseMessage(raw string) (bool, string) {
 	lower := strings.ToLower(strings.TrimSpace(raw))
 	if lower == "" {
@@ -67,8 +68,16 @@ func (s *AIService) IsNonExpenseMessage(raw string) (bool, string) {
 		strings.Contains(lower, "purchase") ||
 		strings.Contains(lower, "trf to")
 
+	hasCreditVerb := strings.Contains(lower, "credited") ||
+		strings.Contains(lower, "received") ||
+		strings.Contains(lower, "refund") ||
+		strings.Contains(lower, "cashback") ||
+		strings.Contains(lower, "deposited")
+
+	hasTxnVerb := hasDebitVerb || hasCreditVerb
+
 	// 1. OTP / Verification / Security codes
-	if !hasDebitVerb && (strings.Contains(lower, "otp") ||
+	if !hasTxnVerb && (strings.Contains(lower, "otp") ||
 		strings.Contains(lower, "one time password") ||
 		strings.Contains(lower, "verification code") ||
 		strings.Contains(lower, "security code") ||
@@ -87,17 +96,8 @@ func (s *AIService) IsNonExpenseMessage(raw string) (bool, string) {
 		return true, "Ignored failed or reversed transaction alert"
 	}
 
-	// 3. Incoming credits / refunds / cashback (unless it's ICICI's "debited ...; MERCHANT credited" format)
-	if !hasDebitVerb && (strings.Contains(lower, "credited") ||
-		strings.Contains(lower, "received") ||
-		strings.Contains(lower, "refund") ||
-		strings.Contains(lower, "cashback") ||
-		strings.Contains(lower, "deposited")) {
-		return true, "Ignored incoming credit or refund alert"
-	}
-
-	// 4. Balance-only / Promotional / Bill reminder alerts with no debit action
-	if !hasDebitVerb && (strings.Contains(lower, "available balance") ||
+	// 3. Balance-only / Promotional / Bill reminder alerts with no debit or credit action
+	if !hasTxnVerb && (strings.Contains(lower, "available balance") ||
 		strings.Contains(lower, "avl bal") ||
 		strings.Contains(lower, "min due") ||
 		strings.Contains(lower, "minimum due") ||
@@ -206,6 +206,27 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		res.PaymentMethod = "Debit Card"
 	case strings.Contains(lower, "bank") || strings.Contains(lower, "ach") || strings.Contains(lower, "wire"):
 		res.PaymentMethod = "Bank Transfer"
+	}
+
+	// Detect incoming credit / received / refund / cashback (when NOT a debit message like ICICI "debited ...; MERCHANT credited")
+	isDebitMsg := strings.Contains(lower, "debited") || strings.Contains(lower, "spent") ||
+		strings.Contains(lower, "paid") || strings.Contains(lower, "sent rs") ||
+		strings.Contains(lower, "sent ₹") || strings.Contains(lower, "sent inr") ||
+		strings.Contains(lower, "trf to")
+	isCreditMsg := !isDebitMsg && (strings.Contains(lower, "credited") ||
+		strings.Contains(lower, "received") || strings.Contains(lower, "refund") ||
+		strings.Contains(lower, "cashback") || strings.Contains(lower, "deposited"))
+
+	if isCreditMsg {
+		res.SuggestedCategory = "Salary & Income"
+		if m := reFromPhrase.FindStringSubmatch(text); len(m) > 1 {
+			res.Vendor = cleanVendorName(m[1])
+		} else if m := reMultilineTo.FindStringSubmatch(text); len(m) > 1 {
+			res.Vendor = cleanVendorName(m[1])
+		} else {
+			res.Vendor = "Incoming Credit"
+		}
+		return res
 	}
 
 	// Extract Vendor & Category heuristic matching

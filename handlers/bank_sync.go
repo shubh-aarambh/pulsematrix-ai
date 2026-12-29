@@ -21,24 +21,26 @@ import (
 )
 
 type BankSyncHandler struct {
-	DB              *db.DB
-	Templates       *template.Template
-	AIService       *services.AIService
-	CurrencyService *services.CurrencyService
-	MetricsService  *services.MetricsService
-	JWTSecret       string
-	WebhookSecret   string
+	DB               *db.DB
+	Templates        *template.Template
+	AIService        *services.AIService
+	CurrencyService  *services.CurrencyService
+	MetricsService   *services.MetricsService
+	GmailSyncService *services.GmailSyncService
+	JWTSecret        string
+	WebhookSecret    string
 }
 
-func NewBankSyncHandler(database *db.DB, tmpl *template.Template, ai *services.AIService, cs *services.CurrencyService, ms *services.MetricsService, jwtSecret, webhookSecret string) *BankSyncHandler {
+func NewBankSyncHandler(database *db.DB, tmpl *template.Template, ai *services.AIService, cs *services.CurrencyService, ms *services.MetricsService, gs *services.GmailSyncService, jwtSecret, webhookSecret string) *BankSyncHandler {
 	return &BankSyncHandler{
-		DB:              database,
-		Templates:       tmpl,
-		AIService:       ai,
-		CurrencyService: cs,
-		MetricsService:  ms,
-		JWTSecret:       jwtSecret,
-		WebhookSecret:   webhookSecret,
+		DB:               database,
+		Templates:        tmpl,
+		AIService:        ai,
+		CurrencyService:  cs,
+		MetricsService:   ms,
+		GmailSyncService: gs,
+		JWTSecret:        jwtSecret,
+		WebhookSecret:    webhookSecret,
 	}
 }
 
@@ -168,7 +170,7 @@ func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.DB.Query(`
 		SELECT id, action, details, created_at
 		FROM audit_logs
-		WHERE user_id = ? AND (action LIKE 'bank_%' OR action LIKE 'payment_%' OR action LIKE 'sms_%')
+		WHERE user_id = ? AND (action LIKE 'bank_%' OR action LIKE 'payment_%' OR action LIKE 'sms_%' OR action LIKE 'gmail_%')
 		ORDER BY created_at DESC, id DESC LIMIT 15`, userID)
 
 	type LogView struct {
@@ -191,15 +193,87 @@ func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
 
 	webhookToken, _ := h.DB.EnsureUserWebhookToken(userID, h.JWTSecret)
 
-	viewCtx["Title"] = "UPI & Webhook Integrations"
+	var gmailEmail, gmailLastSync, gmailLastErr string
+	var gmailEnabled int
+	_ = h.DB.QueryRow(`SELECT COALESCE(email, ''), COALESCE(enabled, 0), COALESCE(last_sync_at, ''), COALESCE(last_error, '') FROM gmail_integrations WHERE user_id = ?`, userID).Scan(
+		&gmailEmail, &gmailEnabled, &gmailLastSync, &gmailLastErr,
+	)
+
+	viewCtx["Title"] = "Integrations"
 	viewCtx["ActivePage"] = "bank-sync"
 	viewCtx["Logs"] = logs
 	viewCtx["WebhookToken"] = webhookToken
+	viewCtx["GmailConnected"] = gmailEnabled == 1 && gmailEmail != ""
+	viewCtx["GmailEmail"] = gmailEmail
+	viewCtx["GmailLastSync"] = gmailLastSync
+	viewCtx["GmailLastError"] = gmailLastErr
 	viewCtx["FlashSuccess"] = r.URL.Query().Get("success")
 	viewCtx["Error"] = r.URL.Query().Get("error")
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = h.Templates.Execute(w, viewCtx)
+}
+
+func (h *BankSyncHandler) ConnectGmail(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(middleware.UserIDKey).(int64)
+	emailAddr := strings.TrimSpace(r.FormValue("gmail_email"))
+	appPass := strings.ReplaceAll(strings.TrimSpace(r.FormValue("gmail_app_password")), " ", "")
+
+	if emailAddr == "" || appPass == "" {
+		http.Redirect(w, r, "/bank-sync?error=Please+enter+both+your+Gmail+address+and+16-char+App+Password", http.StatusSeeOther)
+		return
+	}
+
+	if h.GmailSyncService == nil {
+		http.Redirect(w, r, "/bank-sync?error=Gmail+sync+service+unavailable", http.StatusSeeOther)
+		return
+	}
+
+	// Verify credentials immediately by running an initial sync
+	summary, err := h.GmailSyncService.SyncUser(userID, emailAddr, appPass)
+	if err != nil {
+		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+
+	_, _ = h.DB.Exec(`
+		INSERT INTO gmail_integrations (user_id, email, app_password, enabled, last_sync_at, last_error, updated_at)
+		VALUES (?, ?, ?, 1, CURRENT_TIMESTAMP, '', CURRENT_TIMESTAMP)
+		ON CONFLICT(user_id) DO UPDATE SET
+			email = excluded.email,
+			app_password = excluded.app_password,
+			enabled = 1,
+			last_sync_at = CURRENT_TIMESTAMP,
+			last_error = '',
+			updated_at = CURRENT_TIMESTAMP`,
+		userID, emailAddr, appPass,
+	)
+
+	msg := fmt.Sprintf("Gmail connected! Scanned %d recent emails and synced %d transactions.", summary.Scanned, summary.Imported)
+	http.Redirect(w, r, "/bank-sync?success="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (h *BankSyncHandler) SyncGmailNow(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(middleware.UserIDKey).(int64)
+	var emailAddr, appPass string
+	if err := h.DB.QueryRow(`SELECT email, app_password FROM gmail_integrations WHERE user_id = ? AND enabled = 1`, userID).Scan(&emailAddr, &appPass); err != nil || emailAddr == "" {
+		http.Redirect(w, r, "/bank-sync?error=Gmail+is+not+connected+yet", http.StatusSeeOther)
+		return
+	}
+	summary, err := h.GmailSyncService.SyncUser(userID, emailAddr, appPass)
+	if err != nil {
+		_, _ = h.DB.Exec(`UPDATE gmail_integrations SET last_error = ? WHERE user_id = ?`, err.Error(), userID)
+		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+		return
+	}
+	msg := fmt.Sprintf("Gmail synced! Scanned %d emails, imported %d new transactions.", summary.Scanned, summary.Imported)
+	http.Redirect(w, r, "/bank-sync?success="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (h *BankSyncHandler) DisconnectGmail(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(middleware.UserIDKey).(int64)
+	_, _ = h.DB.Exec(`DELETE FROM gmail_integrations WHERE user_id = ?`, userID)
+	http.Redirect(w, r, "/bank-sync?success=Gmail+auto-sync+disconnected", http.StatusSeeOther)
 }
 
 func (h *BankSyncHandler) WebhookAPI(w http.ResponseWriter, r *http.Request) {
