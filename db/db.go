@@ -167,6 +167,13 @@ CREATE TABLE IF NOT EXISTS gmail_integrations (
     updated_at    DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS processed_external_refs (
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    external_ref TEXT NOT NULL,
+    created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, external_ref)
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_user_date ON transactions(user_id, date DESC);
 CREATE INDEX IF NOT EXISTS idx_transactions_cat       ON transactions(category_id);
 CREATE INDEX IF NOT EXISTS idx_transactions_vendor    ON transactions(user_id, vendor);

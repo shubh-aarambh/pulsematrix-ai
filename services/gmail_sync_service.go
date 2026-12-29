@@ -41,11 +41,38 @@ type GmailSyncSummary struct {
 }
 
 var (
-	reHTMLTag        = regexp.MustCompile(`<[^>]+>`)
-	reMultiSpace     = regexp.MustCompile(`[ \t]{2,}`)
-	reMultiNewline   = regexp.MustCompile(`\n{3,}`)
-	reIMAPSizeMarker = regexp.MustCompile(`\{(\d+)\}$`)
+	reHTMLTag         = regexp.MustCompile(`<[^>]+>`)
+	reMultiSpace      = regexp.MustCompile(`[ \t]{2,}`)
+	reMultiNewline    = regexp.MustCompile(`\n{3,}`)
+	reIMAPSizeMarker  = regexp.MustCompile(`\{(\d+)\}$`)
+	reGmailCurrency   = regexp.MustCompile(`(?i)(?:₹|\brs\.?\s*[0-9]|\binr\s*[0-9])`)
+	reGmailBankSignal = regexp.MustCompile(`(?i)(?:\bdebited\s+(?:from|by|for|with)\b|\bcredited\s+(?:to|by|with|for)\b|\bspent\s+on\b|\bvia\s+upi\b|\bupi\s*ref|\brrn\b|\butr\b|\bvpa\b|\ba/c\b|\bacct\b|\baccount\s+x{1,4}[0-9]{2,6}|\bslice\s+account\b|\bcard\s+ending\b|\btrf\s+to\b)`)
+	reGmailPromoNoise = regexp.MustCompile(`(?i)(?:\bunsubscribe\b|\bview\s+in\s+browser\b|\bnewsletter\b|\bwebinar\b|\bjob\s+alert\b|\bscholarship\b|\bpre-approved\b|\bapply\s+now\b|\bspecial\s+offer\b)`)
 )
+
+// IsBankTransactionEmail strictly validates whether an email is a genuine bank/UPI debit or credit alert
+// (rejecting newsletters, scholarships, job alerts, and promotional emails that casually mention money).
+func IsBankTransactionEmail(combined string) bool {
+	if !reGmailCurrency.MatchString(combined) {
+		return false
+	}
+	if !reGmailBankSignal.MatchString(combined) {
+		return false
+	}
+	// If it looks like a newsletter/promo, only allow if it has explicit bank account/RRN/UPI ref markers
+	if reGmailPromoNoise.MatchString(combined) {
+		lower := strings.ToLower(combined)
+		hasStrictBankRef := strings.Contains(lower, "rrn") ||
+			strings.Contains(lower, "upi ref") ||
+			strings.Contains(lower, "utr") ||
+			strings.Contains(lower, "a/c") ||
+			strings.Contains(lower, "slice account")
+		if !hasStrictBankRef {
+			return false
+		}
+	}
+	return true
+}
 
 // SyncAllEnabledUsers polls Gmail for every user who has enabled built-in Gmail sync.
 func (g *GmailSyncService) SyncAllEnabledUsers() {
@@ -143,28 +170,23 @@ func (g *GmailSyncService) SyncUser(userID int64, emailAddr, appPassword string)
 		summary.Scanned++
 
 		from, subject, msgID, bodyText := extractEmailFields(rawEmail)
+		msgKey := ""
+		if strings.TrimSpace(msgID) != "" {
+			msgKey = "gmail:" + strings.Trim(msgID, "<> ")
+			var seen int
+			if err := g.DB.QueryRow(`SELECT 1 FROM processed_external_refs WHERE user_id = ? AND external_ref = ? LIMIT 1`, userID, msgKey).Scan(&seen); err == nil && seen == 1 {
+				summary.Skipped++
+				continue
+			}
+		}
+
 		combined := strings.TrimSpace(subject + "\n" + bodyText)
 		if len(combined) < 10 {
 			summary.Skipped++
 			continue
 		}
 
-		lower := strings.ToLower(combined)
-		hasTxnWord := strings.Contains(lower, "debited") ||
-			strings.Contains(lower, "credited") ||
-			strings.Contains(lower, "spent") ||
-			strings.Contains(lower, "paid") ||
-			strings.Contains(lower, "received") ||
-			strings.Contains(lower, "trf to") ||
-			strings.Contains(lower, "upi")
-		hasCurrency := strings.Contains(lower, "₹") ||
-			strings.Contains(lower, "rs.") ||
-			strings.Contains(lower, "rs ") ||
-			strings.Contains(lower, "inr") ||
-			strings.Contains(lower, "debited by") ||
-			strings.Contains(lower, "credited by")
-
-		if !(hasTxnWord && hasCurrency) {
+		if !IsBankTransactionEmail(combined) {
 			summary.Skipped++
 			continue
 		}
@@ -181,14 +203,20 @@ func (g *GmailSyncService) SyncUser(userID int64, emailAddr, appPassword string)
 		}
 
 		extRef := strings.TrimSpace(parsed.ExternalRef)
-		if extRef == "" && msgID != "" {
-			extRef = "gmail:" + strings.Trim(msgID, "<> ")
+		if extRef == "" {
+			extRef = msgKey
 		}
 
-		// Deduplicate by ExternalRef (RRN / UPI Ref / Gmail Message-ID)
+		// Deduplicate against BOTH active transactions AND previously processed/deleted refs
 		if extRef != "" {
+			var seen int
+			if err := g.DB.QueryRow(`SELECT 1 FROM processed_external_refs WHERE user_id = ? AND external_ref = ? LIMIT 1`, userID, extRef).Scan(&seen); err == nil && seen == 1 {
+				summary.Skipped++
+				continue
+			}
 			var exists int64
 			if err := g.DB.QueryRow(`SELECT id FROM transactions WHERE user_id = ? AND external_ref = ? LIMIT 1`, userID, extRef).Scan(&exists); err == nil && exists > 0 {
+				_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, extRef)
 				summary.Skipped++
 				continue
 			}
@@ -250,6 +278,12 @@ func (g *GmailSyncService) SyncUser(userID int64, emailAddr, appPassword string)
 		)
 		if err == nil {
 			summary.Imported++
+			if extRef != "" {
+				_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, extRef)
+			}
+			if msgKey != "" && msgKey != extRef {
+				_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, msgKey)
+			}
 			_, _ = g.DB.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'gmail_payment_synced', ?)`,
 				userID, fmt.Sprintf("Gmail Sync: %.2f %s (₹%.2f INR) — %s (%s)", parsed.Amount, parsed.Currency, baseAmount, parsed.Vendor, parsed.SuggestedCategory),
 			)

@@ -94,6 +94,24 @@ func TestIndianBankUPISMSAndNonExpenseFiltering(t *testing.T) {
 	if parsedGpayCredit.Amount != 250.0 || parsedGpayCredit.SuggestedCategory != "Salary & Income" || parsedGpayCredit.Vendor != "Rahul Sharma" {
 		t.Errorf("unexpected GPay credit parse: %+v", parsedGpayCredit)
 	}
+
+	// 9. False-positive regression: promo/scholarship email with "dollars" + "scholarship" must NOT match Gmail bank filter or Ola Cabs
+	promoMail := "Congratulations! Win a $3500 dollars scholarship paid by our partners. Click to unsubscribe."
+	if IsBankTransactionEmail(promoMail) {
+		t.Errorf("expected promo/scholarship email to be rejected by IsBankTransactionEmail")
+	}
+	parsedPromo, _ := ai.ParseReceiptOrText(promoMail)
+	if parsedPromo.Vendor == "Ola Cabs" {
+		t.Errorf("expected 'scholarship' NOT to falsely match Ola Cabs, got %+v", parsedPromo)
+	}
+
+	// 10. Real slice & HDFC bank emails MUST pass IsBankTransactionEmail
+	if !IsBankTransactionEmail(sliceMail) {
+		t.Errorf("expected slice debit email to pass IsBankTransactionEmail")
+	}
+	if !IsBankTransactionEmail(creditMsg) {
+		t.Errorf("expected bank credit alert to pass IsBankTransactionEmail")
+	}
 }
 
 func TestCurrencyConversionAndSymbols(t *testing.T) {

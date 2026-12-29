@@ -252,6 +252,12 @@ func (h *TransactionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(middleware.UserIDKey).(int64)
 	txID := r.FormValue("id")
 
+	// Preserve external_ref in processed_external_refs so deleted Gmail/SMS synced transactions never reappear
+	var extRef string
+	if err := h.DB.QueryRow(`SELECT COALESCE(external_ref, '') FROM transactions WHERE id = ? AND user_id = ?`, txID, userID).Scan(&extRef); err == nil && strings.TrimSpace(extRef) != "" {
+		_, _ = h.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, strings.TrimSpace(extRef))
+	}
+
 	_, _ = h.DB.Exec(`DELETE FROM transactions WHERE id = ? AND user_id = ?`, txID, userID)
 	http.Redirect(w, r, "/transactions?success=Transaction+deleted", http.StatusSeeOther)
 }

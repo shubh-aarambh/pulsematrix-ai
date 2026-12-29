@@ -47,6 +47,9 @@ var (
 	reMultilineTo    = regexp.MustCompile(`(?im)^\s*(?:to|from|merchant|payee|paid\s+to|received\s+from)\s*[:\t ]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,45}?)\s*$`)
 	reVendorPhrase   = regexp.MustCompile(`(?i)(?:\btrf\s+to\b|\bto\s+vpa\b|\bpaid\s+to\b|\bto\b|\bat\b)[ \t]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:[ \t]+(?:via|on|for|using|with|ref|refno|utr|rrn|upi|today|yesterday|from|a/c|acct|best|team)\b|[.,;\r\n]|$)`)
 	reFromPhrase     = regexp.MustCompile(`(?i)(?:\breceived\s+from\b|\bcredited\s+by\b|\bfrom\b)[ \t]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:[ \t]+(?:via|on|for|using|with|ref|refno|utr|rrn|upi|today|yesterday|a/c|acct|in|to)\b|[.,;\r\n]|$)`)
+	reWordOla        = regexp.MustCompile(`(?i)\bola\b`)
+	reWordAWS        = regexp.MustCompile(`(?i)\baws\b`)
+	reWordUPI        = regexp.MustCompile(`(?i)\bupi\b`)
 )
 
 // IsNonExpenseMessage detects OTPs, failed transactions, and promotional/balance alerts
@@ -196,7 +199,7 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		res.PaymentMethod = "Paytm / UPI"
 	case strings.Contains(lower, "slice"):
 		res.PaymentMethod = "slice / UPI"
-	case strings.Contains(lower, "upi"):
+	case reWordUPI.MatchString(lower):
 		res.PaymentMethod = "UPI"
 	case strings.Contains(lower, "apple pay"):
 		res.PaymentMethod = "Apple Pay"
@@ -270,10 +273,10 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 				res.Vendor = "Local Dining / Restaurant"
 			}
 		}
-	case strings.Contains(lower, "aws") || strings.Contains(lower, "amazon web services") || strings.Contains(lower, "cloud") || strings.Contains(lower, "openai") || strings.Contains(lower, "github"):
+	case reWordAWS.MatchString(lower) || strings.Contains(lower, "amazon web services") || strings.Contains(lower, "cloud") || strings.Contains(lower, "openai") || strings.Contains(lower, "github"):
 		res.SuggestedCategory = "Technology & Cloud"
 		switch {
-		case strings.Contains(lower, "aws") || strings.Contains(lower, "amazon web services"):
+		case reWordAWS.MatchString(lower) || strings.Contains(lower, "amazon web services"):
 			res.Vendor = "Amazon Web Services"
 		case strings.Contains(lower, "openai"):
 			res.Vendor = "OpenAI"
@@ -294,14 +297,14 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		case strings.Contains(lower, "hulu"):
 			res.Vendor = "Hulu"
 		}
-	case strings.Contains(lower, "uber") || strings.Contains(lower, "lyft") || strings.Contains(lower, "ola") || strings.Contains(lower, "rapido") || strings.Contains(lower, "metro") || strings.Contains(lower, "irctc") || strings.Contains(lower, "airline") || strings.Contains(lower, "flight") || strings.Contains(lower, "hotel"):
+	case strings.Contains(lower, "uber") || strings.Contains(lower, "lyft") || reWordOla.MatchString(lower) || strings.Contains(lower, "rapido") || strings.Contains(lower, "metro") || strings.Contains(lower, "irctc") || strings.Contains(lower, "airline") || strings.Contains(lower, "flight") || strings.Contains(lower, "hotel"):
 		res.SuggestedCategory = "Travel & Transport"
 		switch {
 		case strings.Contains(lower, "uber"):
 			res.Vendor = "Uber"
 		case strings.Contains(lower, "lyft"):
 			res.Vendor = "Lyft"
-		case strings.Contains(lower, "ola"):
+		case reWordOla.MatchString(lower):
 			res.Vendor = "Ola Cabs"
 		case strings.Contains(lower, "rapido"):
 			res.Vendor = "Rapido"
