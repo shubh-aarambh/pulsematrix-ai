@@ -220,23 +220,29 @@ document.addEventListener('DOMContentLoaded', () => {
     if (scriptEl) {
         scriptEl.textContent = `function syncBankEmails() {
   const WEBHOOK_URL = "${syncUrl}";
-  const query = 'is:unread (debited OR "UPI" OR "spent on") newer_than:1d';
-  const threads = GmailApp.search(query, 0, 10);
+  const LABEL_NAME = "PulseMatrix-Synced";
+  const label = GmailApp.getUserLabelByName(LABEL_NAME) || GmailApp.createLabel(LABEL_NAME);
+
+  // Catches slice, HDFC, SBI, ICICI, Axis, Kotak & any UPI debit emails (keeps inbox unread status intact!)
+  const query = '-label:' + LABEL_NAME + ' ("debited from" OR "debited by" OR "spent on" OR (slice AND debited)) newer_than:2d';
+  const threads = GmailApp.search(query, 0, 15);
 
   for (const thread of threads) {
-    for (const msg of thread.getMessages()) {
-      if (!msg.isUnread()) continue;
+    const messages = thread.getMessages();
+    for (const msg of messages) {
       const payload = {
-        sms: msg.getSubject() + " " + msg.getPlainBody().slice(0, 600),
+        sms: msg.getSubject() + "\\n" + msg.getPlainBody().slice(0, 900),
         sender: msg.getFrom()
       };
-      UrlFetchApp.fetch(WEBHOOK_URL, {
+      const resp = UrlFetchApp.fetch(WEBHOOK_URL, {
         method: "post",
         contentType: "application/json",
         payload: JSON.stringify(payload),
         muteHttpExceptions: true
       });
-      msg.markRead();
+      if (resp.getResponseCode() >= 200 && resp.getResponseCode() < 300) {
+        thread.addLabel(label);
+      }
     }
   }
 }`;

@@ -44,8 +44,9 @@ var (
 	reUPIRef         = regexp.MustCompile(`(?i)(?:upi\s*ref(?:\s*no\.?)?|utr(?:\s*no\.?)?|ref(?:\s*no\.?)?|rrn|upi)[:\s#-]*([0-9]{9,18})`)
 	reICICIVendor    = regexp.MustCompile(`(?i);\s*([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)\s+credited\b`)
 	reAxisUPIInfo    = regexp.MustCompile(`(?i)UPI/[A-Z0-9]+/[0-9]+/([A-Za-z0-9 &'.@_-]{2,40})`)
-	reVendorPhrase   = regexp.MustCompile(`(?i)(?:\btrf\s+to\b|\bto\s+vpa\b|\bpaid\s+to\b|\bto\b|\bat\b)\s+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:\s+(?:via|on|for|using|with|ref|refno|utr|upi|today|yesterday|from|a/c|acct)\b|[.,;]|$)`)
-	reFromPhrase     = regexp.MustCompile(`(?i)\bfrom\b\s+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:\s+(?:via|on|for|using|with|ref|refno|utr|upi|today|yesterday|a/c|acct)\b|[.,;]|$)`)
+	reMultilineTo    = regexp.MustCompile(`(?im)^\s*(?:to|merchant|payee|paid\s+to)\s*[:\t ]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,45}?)\s*$`)
+	reVendorPhrase   = regexp.MustCompile(`(?i)(?:\btrf\s+to\b|\bto\s+vpa\b|\bpaid\s+to\b|\bto\b|\bat\b)[ \t]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:[ \t]+(?:via|on|for|using|with|ref|refno|utr|rrn|upi|today|yesterday|from|a/c|acct|best|team)\b|[.,;\r\n]|$)`)
+	reFromPhrase     = regexp.MustCompile(`(?i)\bfrom\b[ \t]+([A-Za-z][A-Za-z0-9 &'.@_-]{1,40}?)(?:[ \t]+(?:via|on|for|using|with|ref|refno|utr|rrn|upi|today|yesterday|a/c|acct)\b|[.,;\r\n]|$)`)
 )
 
 // IsNonExpenseMessage detects OTPs, failed transactions, incoming credits/refunds,
@@ -193,6 +194,8 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		res.PaymentMethod = "PhonePe / UPI"
 	case strings.Contains(lower, "paytm"):
 		res.PaymentMethod = "Paytm / UPI"
+	case strings.Contains(lower, "slice"):
+		res.PaymentMethod = "slice / UPI"
 	case strings.Contains(lower, "upi"):
 		res.PaymentMethod = "UPI"
 	case strings.Contains(lower, "apple pay"):
@@ -311,7 +314,9 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		res.SuggestedCategory = "Salary & Income"
 		res.Vendor = "Income Deposit"
 	default:
-		if m := reAxisUPIInfo.FindStringSubmatch(text); len(m) > 1 {
+		if m := reMultilineTo.FindStringSubmatch(text); len(m) > 1 {
+			res.Vendor = cleanVendorName(m[1])
+		} else if m := reAxisUPIInfo.FindStringSubmatch(text); len(m) > 1 {
 			res.Vendor = cleanVendorName(m[1])
 		} else if m := reICICIVendor.FindStringSubmatch(text); len(m) > 1 {
 			res.Vendor = cleanVendorName(m[1])

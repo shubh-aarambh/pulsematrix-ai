@@ -72,6 +72,16 @@ func TestIndianBankUPISMSAndNonExpenseFiltering(t *testing.T) {
 	if parsedHDFC.Amount != 150.0 || parsedHDFC.ExternalRef != "436311223344" || parsedHDFC.Vendor != "chaipoint" {
 		t.Errorf("unexpected HDFC parse: %+v", parsedHDFC)
 	}
+
+	// 7. slice savings account UPI debit email
+	sliceMail := "Hi SHUBH,\n\n₹1 debited from your slice account xx8261 via UPI.\n\nTransaction date 29-Dec-26\nTo        SHUBH SHUKLA\nRRN       477773481499\n\nBest,\nTeam slice"
+	if ignore, reason := ai.IsNonExpenseMessage(sliceMail); ignore {
+		t.Errorf("expected slice debit email not to be ignored, got: %s", reason)
+	}
+	parsedSlice, _ := ai.ParseReceiptOrText(sliceMail)
+	if parsedSlice.Amount != 1.0 || parsedSlice.Currency != "INR" || parsedSlice.ExternalRef != "477773481499" || parsedSlice.Vendor != "SHUBH SHUKLA" || parsedSlice.PaymentMethod != "slice / UPI" {
+		t.Errorf("unexpected slice email parse: %+v", parsedSlice)
+	}
 }
 
 func TestCurrencyConversionAndSymbols(t *testing.T) {
