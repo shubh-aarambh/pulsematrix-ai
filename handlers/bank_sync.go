@@ -33,9 +33,10 @@ type BankSyncHandler struct {
 	WebhookSecret      string
 	GoogleClientID     string
 	GoogleClientSecret string
+	GoogleRedirectURL  string
 }
 
-func NewBankSyncHandler(database *db.DB, tmpl *template.Template, ai *services.AIService, cs *services.CurrencyService, ms *services.MetricsService, gs *services.GmailSyncService, jwtSecret, webhookSecret, googleClientID, googleClientSecret string) *BankSyncHandler {
+func NewBankSyncHandler(database *db.DB, tmpl *template.Template, ai *services.AIService, cs *services.CurrencyService, ms *services.MetricsService, gs *services.GmailSyncService, jwtSecret, webhookSecret, googleClientID, googleClientSecret, googleRedirectURL string) *BankSyncHandler {
 	return &BankSyncHandler{
 		DB:                 database,
 		Templates:          tmpl,
@@ -47,15 +48,20 @@ func NewBankSyncHandler(database *db.DB, tmpl *template.Template, ai *services.A
 		WebhookSecret:      webhookSecret,
 		GoogleClientID:     strings.TrimSpace(googleClientID),
 		GoogleClientSecret: strings.TrimSpace(googleClientSecret),
+		GoogleRedirectURL:  strings.TrimSpace(googleRedirectURL),
 	}
 }
 
 func (h *BankSyncHandler) gmailOAuthCallbackURL(r *http.Request) string {
+	// Reuse the exact already-registered Google Sign-In callback URI so zero extra Redirect URI setup is needed
+	if h.GoogleRedirectURL != "" {
+		return h.GoogleRedirectURL
+	}
 	scheme := "http"
 	if isHTTPS(r) {
 		scheme = "https"
 	}
-	return fmt.Sprintf("%s://%s/bank-sync/gmail/oauth/callback", scheme, r.Host)
+	return fmt.Sprintf("%s://%s/auth/google/callback", scheme, r.Host)
 }
 
 // extractWebhookToken looks for a per-user API key in X-API-Key, Authorization: Bearer pm_..., or ?token=...
@@ -269,7 +275,16 @@ func (h *BankSyncHandler) GmailOAuthStart(w http.ResponseWriter, r *http.Request
 
 // GmailOAuthCallback exchanges the Google code for access+refresh tokens, saves them, and runs an initial sync.
 func (h *BankSyncHandler) GmailOAuthCallback(w http.ResponseWriter, r *http.Request) {
-	userID := r.Context().Value(middleware.UserIDKey).(int64)
+	var userID int64
+	if uid, ok := r.Context().Value(middleware.UserIDKey).(int64); ok && uid > 0 {
+		userID = uid
+	} else if uid, ok := ExtractOptionalUserID(r, h.JWTSecret); ok && uid > 0 {
+		userID = uid
+	}
+	if userID <= 0 {
+		http.Redirect(w, r, "/login?error=Please+sign+in+before+connecting+Gmail", http.StatusSeeOther)
+		return
+	}
 
 	if oauthErr := strings.TrimSpace(r.URL.Query().Get("error")); oauthErr != "" {
 		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape("Google Gmail permission was cancelled."), http.StatusSeeOther)

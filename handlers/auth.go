@@ -35,6 +35,7 @@ type AuthHandler struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string
+	OnGmailOAuth       func(http.ResponseWriter, *http.Request)
 }
 
 var nonAlnumRe = regexp.MustCompile(`[^a-z0-9_]+`)
@@ -193,6 +194,13 @@ type googleUserInfo struct {
 func (h *AuthHandler) GoogleCallback(w http.ResponseWriter, r *http.Request) {
 	if !h.GoogleEnabled() {
 		http.Redirect(w, r, "/login?error="+url.QueryEscape("Google Sign-In is not configured."), http.StatusSeeOther)
+		return
+	}
+
+	// If this callback was initiated by "Connect Gmail with Google" (gmail_oauth_state cookie present),
+	// hand off directly to BankSyncHandler so we reuse the exact already-registered /auth/google/callback URI!
+	if gc, err := r.Cookie("gmail_oauth_state"); err == nil && gc != nil && strings.TrimSpace(gc.Value) != "" && h.OnGmailOAuth != nil {
+		h.OnGmailOAuth(w, r)
 		return
 	}
 

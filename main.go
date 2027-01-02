@@ -297,7 +297,8 @@ func main() {
 	analyticsH := &handlers.AnalyticsHandler{DB: database, Templates: analyticsTmpl, IntelService: intelService, CurrencyService: currencyService}
 	subH := &handlers.SubscriptionsHandler{DB: database, Templates: subTmpl, CurrencyService: currencyService}
 	aiH := handlers.NewAIHandler(database, aiService, intelService, currencyService, aiAdvisorTmpl)
-	bankH := handlers.NewBankSyncHandler(database, bankSyncTmpl, aiService, currencyService, metricsService, gmailSyncService, cfg.JWTSecret, cfg.WebhookSecret, cfg.GoogleClientID, cfg.GoogleClientSecret)
+	bankH := handlers.NewBankSyncHandler(database, bankSyncTmpl, aiService, currencyService, metricsService, gmailSyncService, cfg.JWTSecret, cfg.WebhookSecret, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
+	authH.OnGmailOAuth = bankH.GmailOAuthCallback
 	adminH := handlers.NewAdminHandler(database, adminTmpl, currencyService, metricsService, workerService)
 
 	r := mux.NewRouter()
