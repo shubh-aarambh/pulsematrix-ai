@@ -64,7 +64,7 @@
                     <div class="goal-actions">
                         <form action="/networth/update" method="POST" class="contribute-form">
                             <input type="hidden" name="id" value="{{.ID}}">
-                            <input type="number" step="500" min="0" name="value" class="form-control form-control-sm" value="{{printf "%.0f" .Value}}">
+                            <input type="number" step="any" min="0" name="value" class="form-control form-control-sm" value="{{printf "%.0f" .Value}}">
                             <button type="submit" class="btn btn-sm btn-secondary">Update</button>
                         </form>
                         <form action="/networth/delete" method="POST" onsubmit="return pmConfirmForm(event, this, 'Remove Asset', 'Remove this asset from your net worth?', 'Remove');">
@@ -103,7 +103,7 @@
                     <div class="goal-actions">
                         <form action="/networth/update" method="POST" class="contribute-form">
                             <input type="hidden" name="id" value="{{.ID}}">
-                            <input type="number" step="500" min="0" name="value" class="form-control form-control-sm" value="{{printf "%.0f" .Value}}">
+                            <input type="number" step="any" min="0" name="value" class="form-control form-control-sm" value="{{printf "%.0f" .Value}}">
                             <button type="submit" class="btn btn-sm btn-secondary">Update</button>
                         </form>
                         <form action="/networth/delete" method="POST" onsubmit="return pmConfirmForm(event, this, 'Remove Liability', 'Remove this liability from your net worth?', 'Remove');">
@@ -159,7 +159,7 @@
                     </div>
                     <div class="form-group">
                         <label>Current balance (₹ INR)</label>
-                        <input type="number" step="100" min="0" name="value" class="form-control" placeholder="150000" required>
+                        <input type="number" step="any" min="0" name="value" class="form-control" placeholder="150000" required>
                     </div>
                 </div>
             </div>

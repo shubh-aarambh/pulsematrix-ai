@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=10">
+    <link rel="stylesheet" href="/static/css/style.css?v=11">
     <script>
         (function() {
             var r = document.documentElement;
@@ -508,7 +508,7 @@
                     </div>
                     <div class="form-group">
                         <label>Monthly Budget Target (Base ₹ INR)</label>
-                        <input type="number" step="500" min="0" name="monthlyBudgetGoal" class="form-control" value="{{if .User}}{{printf "%.0f" .User.MonthlyBudgetGoal}}{{else}}0{{end}}">
+                        <input type="number" step="any" min="0" name="monthlyBudgetGoal" class="form-control" value="{{if .User}}{{printf "%.0f" .User.MonthlyBudgetGoal}}{{else}}0{{end}}">
                     </div>
                 </div>
                 <div class="modal-footer" style="justify-content:space-between; flex-wrap:wrap;">

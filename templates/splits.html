@@ -1,27 +1,27 @@
 {{define "content"}}
 <div class="page-container splits-v2">
-    <!-- Hero Net Balance Card -->
+    <!-- Splitwise-Style Overall Balance Header -->
     <div class="splits-hero-card">
         <div class="splits-hero-top">
             <div>
-                <div class="splits-hero-label">Net Shared Balance ({{.CurrencyCode}})</div>
-                <div class="splits-hero-amount font-mono {{if ge .NetSplitBalance 0.0}}text-success{{else}}text-danger{{end}}">
+                <div class="splits-hero-label">Overall Balance ({{.CurrencyCode}})</div>
+                <div class="splits-hero-amount font-mono {{if ge .NetSplitBalance 0.0}}text-success{{else}}text-warning{{end}}">
                     {{dispMoneySigned .NetSplitBalance .DisplayRate .CurrencySymbol}}
                 </div>
                 <div class="splits-hero-sub">
-                    {{if gt .PendingCount 0}}{{.PendingCount}} open bill(s){{else}}All settled up!{{end}}
+                    {{if gt .PendingCount 0}}{{.PendingCount}} open expense(s){{else}}You are all settled up!{{end}}
                     {{if gt .SettledCount 0}} · {{.SettledCount}} settled{{end}}
                 </div>
             </div>
             <button type="button" class="btn btn-primary splits-add-cta" onclick="openAddSplitModal()">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                <span>New Split</span>
+                <span>Add Expense</span>
             </button>
         </div>
 
         <div class="splits-kpi-grid">
             <div class="splits-kpi-tile splits-kpi-in">
-                <span class="splits-kpi-label">You're owed</span>
+                <span class="splits-kpi-label">You are owed</span>
                 <strong class="font-mono text-success">+{{dispMoney .OwedToMe .DisplayRate .CurrencySymbol}}</strong>
             </div>
             <div class="splits-kpi-tile splits-kpi-out">
@@ -31,179 +31,278 @@
         </div>
     </div>
 
-    <!-- Per-Person Balances Strip -->
-    {{if .People}}
-    <div class="splits-section-head">
-        <span class="splits-section-title">People</span>
-        <button type="button" id="clearPersonFilterBtn" class="btn btn-ghost btn-sm hidden" onclick="filterSplitPerson('')">Show all</button>
+    <!-- Splitwise 3-View Switcher: Friends | Groups | Activity -->
+    <div class="sw-mode-tabs">
+        <button type="button" class="sw-mode-btn active" onclick="switchSwView('friends', this)">Friends ({{len .People}})</button>
+        <button type="button" class="sw-mode-btn" onclick="switchSwView('groups', this)">Groups ({{len .Groups}})</button>
+        <button type="button" class="sw-mode-btn" onclick="switchSwView('activity', this)">Activity ({{len .Splits}})</button>
     </div>
-    <div class="splits-people-strip">
+
+    <!-- TAB 1: FRIENDS (Splitwise Home View) -->
+    <div id="swView-friends" class="sw-view-panel">
         {{range .People}}
-        <button type="button" class="splits-person-chip" data-person="{{.Name}}" onclick="filterSplitPerson('{{.Name}}', this)">
-            <span class="splits-avatar {{if ge .Net 0.0}}avatar-in{{else}}avatar-out{{end}}">{{initial .Name}}</span>
-            <span class="splits-person-meta">
-                <span class="splits-person-name">{{.Name}}</span>
-                <span class="splits-person-bal font-mono {{if ge .Net 0.0}}text-success{{else}}text-warning{{end}}">{{dispMoneySigned .Net $.DisplayRate $.CurrencySymbol}}</span>
-            </span>
-        </button>
-        {{end}}
-    </div>
-    {{end}}
-
-    <!-- Filter Pills -->
-    <div class="splits-filter-bar">
-        <button type="button" class="splits-tab active" data-filter="all" onclick="setSplitFilter('all', this)">All</button>
-        <button type="button" class="splits-tab" data-filter="pending" onclick="setSplitFilter('pending', this)">Open ({{.PendingCount}})</button>
-        <button type="button" class="splits-tab" data-filter="owed_to_me" onclick="setSplitFilter('owed_to_me', this)">Owed to me</button>
-        <button type="button" class="splits-tab" data-filter="i_owe" onclick="setSplitFilter('i_owe', this)">I owe</button>
-        <button type="button" class="splits-tab" data-filter="settled" onclick="setSplitFilter('settled', this)">Settled</button>
-    </div>
-
-    <!-- Modern Split Cards Grid -->
-    <div class="splits-card-list" id="splitsCardList">
-        {{range .Splits}}
-        <div class="split-item-card {{if eq .Status "settled"}}split-item-settled{{end}}"
-             data-status="{{.Status}}"
-             data-direction="{{.Direction}}"
-             data-person="{{.PersonName}}">
-
-            <div class="split-item-top">
+        <div class="sw-friend-card">
+            <div class="sw-friend-row" onclick="toggleFriendDrawer(this)">
                 <div class="split-item-left">
-                    <div class="splits-avatar {{if eq .Status "settled"}}avatar-settled{{else if eq .Direction "owed_to_me"}}avatar-in{{else}}avatar-out{{end}}">
-                        {{initial .PersonName}}
+                    <div class="splits-avatar {{if eq .Pending 0}}avatar-settled{{else if ge .Net 0.0}}avatar-in{{else}}avatar-out{{end}}">
+                        {{initial .Name}}
                     </div>
                     <div class="split-item-info">
-                        <div class="split-item-person">{{.PersonName}}</div>
-                        <div class="split-item-desc">{{.Description}}</div>
+                        <div class="split-item-person">{{.Name}}</div>
+                        <div class="split-item-desc">
+                            {{if eq .Pending 0}}Settled up{{else}}{{.Pending}} open bill(s) · tap for details{{end}}
+                        </div>
                     </div>
                 </div>
                 <div class="split-item-right">
-                    <div class="split-item-amt font-mono {{if eq .Status "settled"}}text-muted{{else if eq .Direction "owed_to_me"}}text-success{{else}}text-warning{{end}}">
-                        {{if eq .Direction "owed_to_me"}}+{{else}}-{{end}}{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}
-                    </div>
-                    {{if eq .Status "settled"}}
+                    {{if eq .Pending 0}}
                     <span class="badge badge-ghost">Settled</span>
-                    {{else if eq .Direction "owed_to_me"}}
-                    <span class="badge badge-success">Owes you</span>
+                    {{else if ge .Net 0.0}}
+                    <span class="sw-bal-caption text-success">owes you</span>
+                    <div class="split-item-amt font-mono text-success">{{dispMoney .Net $.DisplayRate $.CurrencySymbol}}</div>
                     {{else}}
-                    <span class="badge badge-warning">You owe</span>
+                    <span class="sw-bal-caption text-warning">you owe</span>
+                    <div class="split-item-amt font-mono text-warning">{{dispMoney (absVal .Net) $.DisplayRate $.CurrencySymbol}}</div>
                     {{end}}
                 </div>
             </div>
 
-            <div class="split-item-meta">
-                <span class="font-mono text-muted text-sm">Due {{formatDate .DueDate}}</span>
-                {{if eq .Status "pending"}}
-                <span class="text-muted text-sm">· Open</span>
-                {{end}}
-            </div>
-
-            <div class="split-item-actions">
-                {{if eq .Status "pending"}}
-                <form action="/splits/settle" method="POST" class="split-act-form">
-                    <input type="hidden" name="id" value="{{.ID}}">
+            {{if gt .Pending 0}}
+            <div class="sw-friend-actions">
+                <form action="/splits/settle-person" method="POST" class="split-act-form">
+                    <input type="hidden" name="person_name" value="{{.Name}}">
                     <input type="hidden" name="log_ledger" value="1">
-                    <button type="submit" class="btn btn-sm btn-primary split-act-btn">Settle &amp; Log</button>
+                    <button type="submit" class="btn btn-sm btn-primary split-act-btn">Settle Up &amp; Log</button>
                 </form>
-                <form action="/splits/settle" method="POST" class="split-act-form">
-                    <input type="hidden" name="id" value="{{.ID}}">
+                <form action="/splits/settle-person" method="POST" class="split-act-form">
+                    <input type="hidden" name="person_name" value="{{.Name}}">
                     <button type="submit" class="btn btn-sm btn-secondary split-act-btn">Mark Settled</button>
                 </form>
-                {{if eq .Direction "owed_to_me"}}
-                <a href="https://wa.me/?text=Hi%20{{.PersonName}}%2C%20friendly%20reminder%20for%20{{.Description}}%20({{dispMoney .Amount $.DisplayRate $.CurrencySymbol}})%20%E2%80%94%20you%20can%20UPI%20whenever%20convenient!"
+                {{if gt .Net 0.0}}
+                <a href="https://wa.me/?text=Hi%20{{.Name}}%2C%20our%20Splitwise%20balance%20is%20{{dispMoney .Net $.DisplayRate $.CurrencySymbol}}%20%E2%80%94%20you%20can%20UPI%20whenever%20convenient!"
                    target="_blank" rel="noopener" class="btn btn-sm btn-secondary split-act-btn">Remind</a>
                 {{end}}
+            </div>
+            {{end}}
+
+            <!-- Expandable Friend Bills -->
+            <div class="sw-friend-items hidden">
+                {{range .Items}}
+                <div class="sw-mini-bill {{if eq .Status "settled"}}split-item-settled{{end}}">
+                    <div style="min-width:0; flex:1;">
+                        <div class="text-sm text-bold">{{.Description}}{{if .GroupName}} <span class="badge badge-ghost" style="font-size:0.68rem;">{{.GroupName}}</span>{{end}}</div>
+                        <div class="text-muted font-mono" style="font-size:0.72rem;">{{formatDate .DueDate}} · {{.Status}}</div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:0.5rem;">
+                        <span class="font-mono text-sm text-bold {{if eq .Status "settled"}}text-muted{{else if eq .Direction "owed_to_me"}}text-success{{else}}text-warning{{end}}">
+                            {{if eq .Direction "owed_to_me"}}+{{else}}-{{end}}{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}
+                        </span>
+                        <form action="/splits/delete" method="POST" onsubmit="return pmConfirmForm(event, this, 'Delete Split', 'Remove {{.Description}} with {{.PersonName}}?', 'Delete');">
+                            <input type="hidden" name="id" value="{{.ID}}">
+                            <button type="submit" class="btn-icon-danger" title="Delete" aria-label="Delete">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>
+                            </button>
+                        </form>
+                    </div>
+                </div>
                 {{end}}
-                <form action="/splits/delete" method="POST" class="split-act-form" onsubmit="return pmConfirmForm(event, this, 'Delete Shared Bill', 'Remove this shared bill with {{.PersonName}}?', 'Delete');">
-                    <input type="hidden" name="id" value="{{.ID}}">
-                    <button type="submit" class="btn btn-sm split-act-btn tx-mc-btn-danger">Delete</button>
-                </form>
             </div>
         </div>
         {{else}}
         <div class="card text-center py-5">
-            <div style="font-size:1.75rem; margin-bottom:0.5rem;">🤝</div>
-            <div class="text-bold" style="margin-bottom:0.25rem;">No shared bills yet</div>
-            <p class="text-muted text-sm" style="margin-bottom:1rem;">Split trips, dinner, rent, or group UPI payments and settle straight to your ledger.</p>
-            <button type="button" class="btn btn-primary" onclick="openAddSplitModal()">+ Record your first split</button>
+            <div style="font-size:2rem; margin-bottom:0.5rem;">🤝</div>
+            <div class="text-bold" style="margin-bottom:0.3rem;">Split expenses like Splitwise</div>
+            <p class="text-muted text-sm" style="margin-bottom:1rem;">Add a dinner, trip, or flat bill and split it equally across multiple friends in 1 tap.</p>
+            <button type="button" class="btn btn-primary" onclick="openAddSplitModal()">+ Add your first expense</button>
         </div>
         {{end}}
     </div>
+
+    <!-- TAB 2: GROUPS (Trip / House / Event View) -->
+    <div id="swView-groups" class="sw-view-panel hidden">
+        {{range .Groups}}
+        <div class="sw-friend-card">
+            <div class="sw-friend-row" onclick="toggleFriendDrawer(this)">
+                <div class="split-item-left">
+                    <div class="splits-avatar {{if eq .Pending 0}}avatar-settled{{else if ge .Net 0.0}}avatar-in{{else}}avatar-out{{end}}">
+                        {{initial .Name}}
+                    </div>
+                    <div class="split-item-info">
+                        <div class="split-item-person">{{.Name}}</div>
+                        <div class="split-item-desc">{{len .Items}} expense(s) · {{.Pending}} open</div>
+                    </div>
+                </div>
+                <div class="split-item-right">
+                    <div class="split-item-amt font-mono {{if eq .Pending 0}}text-muted{{else if ge .Net 0.0}}text-success{{else}}text-warning{{end}}">
+                        {{dispMoneySigned .Net $.DisplayRate $.CurrencySymbol}}
+                    </div>
+                </div>
+            </div>
+            <div class="sw-friend-items">
+                {{range .Items}}
+                <div class="sw-mini-bill {{if eq .Status "settled"}}split-item-settled{{end}}">
+                    <div style="min-width:0; flex:1;">
+                        <div class="text-sm text-bold">{{.Description}}</div>
+                        <div class="text-muted" style="font-size:0.74rem;">{{.PersonName}} · {{formatDate .DueDate}} · {{.Status}}</div>
+                    </div>
+                    <span class="font-mono text-sm text-bold {{if eq .Status "settled"}}text-muted{{else if eq .Direction "owed_to_me"}}text-success{{else}}text-warning{{end}}">
+                        {{if eq .Direction "owed_to_me"}}+{{else}}-{{end}}{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}
+                    </span>
+                </div>
+                {{end}}
+            </div>
+        </div>
+        {{else}}
+        <div class="card text-center py-5 text-muted">No groups yet. Add a group name (like "Goa Trip" or "Flatmates") when recording an expense.</div>
+        {{end}}
+    </div>
+
+    <!-- TAB 3: ACTIVITY (All Individual Splits) -->
+    <div id="swView-activity" class="sw-view-panel hidden">
+        <div class="splits-card-list">
+            {{range .Splits}}
+            <div class="split-item-card {{if eq .Status "settled"}}split-item-settled{{end}}">
+                <div class="split-item-top">
+                    <div class="split-item-left">
+                        <div class="splits-avatar {{if eq .Status "settled"}}avatar-settled{{else if eq .Direction "owed_to_me"}}avatar-in{{else}}avatar-out{{end}}">
+                            {{initial .PersonName}}
+                        </div>
+                        <div class="split-item-info">
+                            <div class="split-item-person">{{.Description}}</div>
+                            <div class="split-item-desc">{{.PersonName}}{{if .GroupName}} · {{.GroupName}}{{end}} · {{formatDate .DueDate}}</div>
+                        </div>
+                    </div>
+                    <div class="split-item-right">
+                        <div class="split-item-amt font-mono {{if eq .Status "settled"}}text-muted{{else if eq .Direction "owed_to_me"}}text-success{{else}}text-warning{{end}}">
+                            {{if eq .Direction "owed_to_me"}}+{{else}}-{{end}}{{dispMoney .Amount $.DisplayRate $.CurrencySymbol}}
+                        </div>
+                        <span class="badge {{if eq .Status "settled"}}badge-ghost{{else if eq .Direction "owed_to_me"}}badge-success{{else}}badge-warning{{end}}">
+                            {{if eq .Status "settled"}}Settled{{else if eq .Direction "owed_to_me"}}Owes you{{else}}You owe{{end}}
+                        </span>
+                    </div>
+                </div>
+                <div class="split-item-actions">
+                    {{if eq .Status "pending"}}
+                    <form action="/splits/settle" method="POST" class="split-act-form">
+                        <input type="hidden" name="id" value="{{.ID}}">
+                        <input type="hidden" name="log_ledger" value="1">
+                        <button type="submit" class="btn btn-sm btn-primary split-act-btn">Settle &amp; Log</button>
+                    </form>
+                    <form action="/splits/settle" method="POST" class="split-act-form">
+                        <input type="hidden" name="id" value="{{.ID}}">
+                        <button type="submit" class="btn btn-sm btn-secondary split-act-btn">Settled</button>
+                    </form>
+                    {{end}}
+                    <form action="/splits/delete" method="POST" class="split-act-form" onsubmit="return pmConfirmForm(event, this, 'Delete Shared Bill', 'Remove {{.Description}} with {{.PersonName}}?', 'Delete');">
+                        <input type="hidden" name="id" value="{{.ID}}">
+                        <button type="submit" class="btn btn-sm split-act-btn tx-mc-btn-danger">Delete</button>
+                    </form>
+                </div>
+            </div>
+            {{else}}
+            <div class="card text-center py-5 text-muted">No split activity yet.</div>
+            {{end}}
+        </div>
+    </div>
 </div>
 
-<!-- Record Split Modal with Built-in Equal Split Calculator -->
+<!-- Splitwise-Style Add Expense Modal (Multi-Person Equal or Exact Split!) -->
 <div class="modal-backdrop" id="addSplitModal">
     <div class="modal-card">
         <div class="modal-header">
-            <h3>New Shared Bill</h3>
+            <h3>Add Splitwise Expense</h3>
             <button class="modal-close" onclick="closeAddSplitModal()">&times;</button>
         </div>
         <form action="/splits/add" method="POST">
             <div class="modal-body">
-                <!-- Direction Segmented Toggle -->
+                <!-- Who Paid Toggle -->
                 <input type="hidden" name="direction" id="splitDirInput" value="owed_to_me">
                 <div class="split-dir-toggle">
-                    <button type="button" class="split-dir-opt active-in" id="dirBtnIn" onclick="pickSplitDir('owed_to_me')">They owe me</button>
-                    <button type="button" class="split-dir-opt" id="dirBtnOut" onclick="pickSplitDir('i_owe')">I owe them</button>
+                    <button type="button" class="split-dir-opt active-in" id="dirBtnIn" onclick="pickSplitDir('owed_to_me')">Paid by YOU</button>
+                    <button type="button" class="split-dir-opt" id="dirBtnOut" onclick="pickSplitDir('i_owe')">Paid by THEM</button>
                 </div>
 
-                <!-- Quick Equal Split Calculator -->
-                <div class="split-calc-box">
-                    <div class="text-sm text-muted" style="margin-bottom:0.45rem;">Quick split calculator (optional)</div>
-                    <div class="split-calc-row">
-                        <input type="number" step="0.01" min="0" id="calcTotalBill" class="form-control" placeholder="Total bill ₹" oninput="recalcSplitShare()">
-                        <span class="text-muted">÷</span>
-                        <input type="number" min="2" max="50" id="calcPeopleCount" class="form-control" value="2" style="max-width:74px;" oninput="recalcSplitShare()">
-                        <span class="text-muted text-sm">people</span>
-                    </div>
-                </div>
-
-                <div class="form-grid mt-3">
-                    <div class="form-group">
-                        <label>Person</label>
-                        <input type="text" name="person_name" class="form-control" placeholder="e.g. Aarav Mehta" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Their share amount</label>
-                        <input type="number" step="0.01" min="1" name="amount" id="splitAmountInput" class="form-control" placeholder="500.00" required>
-                    </div>
-                </div>
-
+                <!-- With you and: Friends (comma-separated + quick chips) -->
                 <div class="form-group">
-                    <label>What was it for?</label>
-                    <input type="text" name="description" class="form-control" placeholder="e.g. Dinner at BrewHouse, Goa Villa" required>
+                    <label>With you and: (separate multiple friends with commas)</label>
+                    <input type="text" name="person_name" id="splitPeopleInput" class="form-control" placeholder="e.g. Aarav, Priya, Rohan" oninput="updateSplitPreview()" required>
+                    {{if .People}}
+                    <div class="sw-quick-friends">
+                        {{range .People}}
+                        <button type="button" class="sw-quick-chip" onclick="appendFriendName('{{.Name}}')">+ {{.Name}}</button>
+                        {{end}}
+                    </div>
+                    {{end}}
                 </div>
 
                 <div class="form-grid">
                     <div class="form-group">
-                        <label>Currency</label>
-                        <select name="currency" class="form-control">
-                            <option value="INR" selected>INR (₹)</option>
-                            <option value="USD">USD ($)</option>
-                            <option value="EUR">EUR (€)</option>
-                            <option value="GBP">GBP (£)</option>
+                        <label>Description</label>
+                        <input type="text" name="description" class="form-control" placeholder="e.g. Dinner, Goa Cab, Flat Rent" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Amount (₹)</label>
+                        <input type="number" step="any" min="0.01" name="amount" id="splitAmountInput" class="form-control" placeholder="1200" oninput="updateSplitPreview()" required>
+                    </div>
+                </div>
+
+                <!-- Split Method -->
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label>Split type</label>
+                        <select name="split_mode" id="splitModeSelect" class="form-control" onchange="updateSplitPreview()">
+                            <option value="equal" selected>Split total equally</option>
+                            <option value="exact">Exact amount per friend</option>
                         </select>
                     </div>
                     <div class="form-group">
-                        <label>Due date</label>
-                        <input type="date" name="due_date" class="form-control" value="{{.TodayISO}}">
+                        <label>Group / Trip (optional)</label>
+                        <input type="text" name="group_name" class="form-control" placeholder="e.g. Goa Trip, Flatmates">
                     </div>
                 </div>
+
+                <label id="includeMeWrap" style="display:flex; align-items:center; gap:0.5rem; font-size:0.84rem; margin:0.25rem 0 0.75rem 0; cursor:pointer;">
+                    <input type="checkbox" name="include_me" id="includeMeCheck" value="1" checked onchange="updateSplitPreview()">
+                    <span>Include me in the equal split (e.g. 2 friends + you = ÷ 3)</span>
+                </label>
+
+                <!-- Live Splitwise Share Preview -->
+                <div id="splitLivePreview" class="sw-live-preview">
+                    Enter friends &amp; amount to see each person's share.
+                </div>
+
+                <input type="hidden" name="currency" value="INR">
+                <input type="hidden" name="due_date" value="{{.TodayISO}}">
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" onclick="closeAddSplitModal()">Cancel</button>
-                <button type="submit" class="btn btn-primary">Save Split</button>
+                <button type="submit" class="btn btn-primary">Save Expense</button>
             </div>
         </form>
     </div>
 </div>
 
 <script>
-let activeSplitFilter = 'all';
-let activeSplitPerson = '';
-
-function openAddSplitModal() { document.getElementById('addSplitModal').style.display = 'flex'; }
+function openAddSplitModal() {
+    document.getElementById('addSplitModal').style.display = 'flex';
+    updateSplitPreview();
+}
 function closeAddSplitModal() { document.getElementById('addSplitModal').style.display = 'none'; }
+
+function switchSwView(viewName, btn) {
+    document.querySelectorAll('.sw-view-panel').forEach(p => p.classList.add('hidden'));
+    const target = document.getElementById('swView-' + viewName);
+    if (target) target.classList.remove('hidden');
+    document.querySelectorAll('.sw-mode-btn').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+}
+
+function toggleFriendDrawer(rowEl) {
+    const card = rowEl.closest('.sw-friend-card');
+    if (!card) return;
+    const items = card.querySelector('.sw-friend-items');
+    if (items) items.classList.toggle('hidden');
+}
 
 function pickSplitDir(dir) {
     document.getElementById('splitDirInput').value = dir;
@@ -211,55 +310,47 @@ function pickSplitDir(dir) {
     const outBtn = document.getElementById('dirBtnOut');
     inBtn.classList.remove('active-in', 'active-out');
     outBtn.classList.remove('active-in', 'active-out');
-    if (dir === 'owed_to_me') {
-        inBtn.classList.add('active-in');
-    } else {
-        outBtn.classList.add('active-out');
+    if (dir === 'owed_to_me') inBtn.classList.add('active-in');
+    else outBtn.classList.add('active-out');
+    updateSplitPreview();
+}
+
+function appendFriendName(name) {
+    const inp = document.getElementById('splitPeopleInput');
+    const existing = inp.value.split(',').map(s => s.trim()).filter(Boolean);
+    if (!existing.some(e => e.toLowerCase() === name.toLowerCase())) {
+        existing.push(name);
+        inp.value = existing.join(', ');
     }
+    updateSplitPreview();
 }
 
-function recalcSplitShare() {
-    const total = parseFloat(document.getElementById('calcTotalBill').value);
-    const n = parseInt(document.getElementById('calcPeopleCount').value, 10);
-    if (total > 0 && n >= 2) {
-        document.getElementById('splitAmountInput').value = (total / n).toFixed(2);
+function updateSplitPreview() {
+    const rawPeople = document.getElementById('splitPeopleInput')?.value || '';
+    const friends = rawPeople.split(',').map(s => s.trim()).filter(Boolean);
+    const amt = parseFloat(document.getElementById('splitAmountInput')?.value || '0');
+    const mode = document.getElementById('splitModeSelect')?.value || 'equal';
+    const includeMe = document.getElementById('includeMeCheck')?.checked;
+    const dir = document.getElementById('splitDirInput')?.value || 'owed_to_me';
+    const includeWrap = document.getElementById('includeMeWrap');
+    const box = document.getElementById('splitLivePreview');
+
+    if (includeWrap) includeWrap.style.display = (mode === 'equal') ? 'flex' : 'none';
+    if (!box) return;
+
+    if (friends.length === 0 || !(amt > 0)) {
+        box.textContent = 'Enter friends & amount to see each person\'s share.';
+        return;
     }
-}
 
-function setSplitFilter(filter, btn) {
-    activeSplitFilter = filter;
-    document.querySelectorAll('.splits-tab').forEach(b => b.classList.remove('active'));
-    if (btn) btn.classList.add('active');
-    applySplitFilters();
-}
-
-function filterSplitPerson(name, btn) {
-    activeSplitPerson = (activeSplitPerson === name) ? '' : name;
-    document.querySelectorAll('.splits-person-chip').forEach(c => {
-        c.classList.toggle('active', c.dataset.person === activeSplitPerson && activeSplitPerson !== '');
-    });
-    const clearBtn = document.getElementById('clearPersonFilterBtn');
-    if (clearBtn) clearBtn.classList.toggle('hidden', activeSplitPerson === '');
-    applySplitFilters();
-}
-
-function applySplitFilters() {
-    document.querySelectorAll('#splitsCardList .split-item-card').forEach(card => {
-        const st = card.dataset.status;
-        const dir = card.dataset.direction;
-        const person = card.dataset.person;
-        let show = true;
-
-        if (activeSplitFilter === 'pending') show = (st === 'pending');
-        else if (activeSplitFilter === 'settled') show = (st === 'settled');
-        else if (activeSplitFilter === 'owed_to_me') show = (st === 'pending' && dir === 'owed_to_me');
-        else if (activeSplitFilter === 'i_owe') show = (st === 'pending' && dir === 'i_owe');
-
-        if (show && activeSplitPerson) {
-            show = (person === activeSplitPerson);
-        }
-        card.style.display = show ? '' : 'none';
-    });
+    let perPerson = amt;
+    if (mode === 'equal') {
+        const div = friends.length + (includeMe ? 1 : 0);
+        perPerson = amt / div;
+    }
+    const totalTracked = perPerson * friends.length;
+    const verb = (dir === 'owed_to_me') ? 'owes you' : 'you owe';
+    box.innerHTML = `<strong>₹${perPerson.toFixed(2)} / person</strong> · ${friends.length} friend(s) (${verb} <strong>₹${totalTracked.toFixed(2)}</strong> total)`;
 }
 </script>
 {{end}}

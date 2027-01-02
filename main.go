@@ -80,16 +80,21 @@ func formatWithCommas(val float64, symbol string, decimals int) string {
 func main() {
 	cfg := config.Load()
 
-	database, err := db.Open(cfg.DBPath)
+	database, err := db.OpenWithConfig(cfg.DBPath, cfg.DatabaseURL, cfg.DatabaseAuthToken)
 	if err != nil {
 		log.Fatalf("Database initialization error: %v", err)
 	}
 	defer database.Close()
+	if database.IsRemote {
+		log.Println("🗄️  Connected to persistent remote Turso/libSQL database")
+	}
 
 	// Ensure single exclusive Owner Admin account exists
 	if err := database.EnsureOwnerAccount(cfg.AdminUsername, cfg.AdminEmail, cfg.AdminPassword); err != nil {
 		log.Printf("Warning: owner admin bootstrap check: %v", err)
 	}
+	// Auto-connect Gmail sync from env vars if configured (persists across container restarts)
+	database.EnsureGmailFromEnv(cfg.AdminEmail, cfg.GmailEmail, cfg.GmailAppPassword)
 
 	// Core Services & Background Worker Pool
 	metricsService := services.NewMetricsService()
@@ -403,6 +408,7 @@ func main() {
 	authed.HandleFunc("/splits", splitsH.Show).Methods("GET")
 	authed.HandleFunc("/splits/add", splitsH.Add).Methods("POST")
 	authed.HandleFunc("/splits/settle", splitsH.Settle).Methods("POST")
+	authed.HandleFunc("/splits/settle-person", splitsH.SettlePerson).Methods("POST")
 	authed.HandleFunc("/splits/delete", splitsH.Delete).Methods("POST")
 
 	// Net Worth (Assets & Liabilities)

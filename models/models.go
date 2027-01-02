@@ -203,6 +203,7 @@ type SplitExpense struct {
 	ID          int64   `json:"id"`
 	UserID      int64   `json:"userId"`
 	PersonName  string  `json:"personName"`
+	GroupName   string  `json:"groupName"`
 	Description string  `json:"description"`
 	Amount      float64 `json:"amount"`
 	Currency    string  `json:"currency"`

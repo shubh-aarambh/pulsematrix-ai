@@ -15,23 +15,52 @@ import (
 
 	"expense-matrix/models"
 
+	_ "github.com/tursodatabase/libsql-client-go/libsql"
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 )
 
 type DB struct {
 	*sql.DB
+	IsRemote bool
 }
 
 func Open(path string) (*DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return nil, fmt.Errorf("create db dir: %w", err)
+	return OpenWithConfig(path, "", "")
+}
+
+// OpenWithConfig opens a persistent Turso/libSQL database when databaseURL is configured
+// (preventing ephemeral container data loss on Render free tier), or falls back to local SQLite.
+func OpenWithConfig(path, databaseURL, authToken string) (*DB, error) {
+	var sqldb *sql.DB
+	var err error
+	isRemote := false
+
+	if strings.TrimSpace(databaseURL) != "" {
+		dsn := strings.TrimSpace(databaseURL)
+		if authToken != "" && !strings.Contains(dsn, "authToken=") {
+			sep := "?"
+			if strings.Contains(dsn, "?") {
+				sep = "&"
+			}
+			dsn = dsn + sep + "authToken=" + strings.TrimSpace(authToken)
+		}
+		sqldb, err = sql.Open("libsql", dsn)
+		if err != nil {
+			return nil, fmt.Errorf("open remote libsql db: %w", err)
+		}
+		isRemote = true
+	} else {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return nil, fmt.Errorf("create db dir: %w", err)
+		}
+		sqldb, err = sql.Open("sqlite", path+"?_journal_mode=WAL&_foreign_keys=on")
+		if err != nil {
+			return nil, fmt.Errorf("open db: %w", err)
+		}
 	}
-	sqldb, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_foreign_keys=on")
-	if err != nil {
-		return nil, fmt.Errorf("open db: %w", err)
-	}
-	db := &DB{sqldb}
+
+	db := &DB{DB: sqldb, IsRemote: isRemote}
 	if err := db.migrate(); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -182,8 +211,14 @@ CREATE INDEX IF NOT EXISTS idx_goals_user             ON savings_goals(user_id, 
 CREATE INDEX IF NOT EXISTS idx_splits_user            ON split_expenses(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_networth_user          ON net_worth_items(user_id, kind);
 `
-	if _, err := db.Exec(schema); err != nil {
-		return err
+	for _, stmt := range strings.Split(schema, ";") {
+		s := strings.TrimSpace(stmt)
+		if s == "" {
+			continue
+		}
+		if _, err := db.Exec(s); err != nil {
+			return err
+		}
 	}
 
 	_ = db.ensureColumn("users", "role", "TEXT NOT NULL DEFAULT 'user'")
@@ -194,6 +229,7 @@ CREATE INDEX IF NOT EXISTS idx_networth_user          ON net_worth_items(user_id
 	_ = db.ensureColumn("users", "avatar_url", "TEXT DEFAULT ''")
 	_ = db.ensureColumn("users", "webhook_token", "TEXT DEFAULT ''")
 	_ = db.ensureColumn("transactions", "external_ref", "TEXT DEFAULT ''")
+	_ = db.ensureColumn("split_expenses", "group_name", "TEXT NOT NULL DEFAULT ''")
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_transactions_extref ON transactions(user_id, external_ref)`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_users_webhook_token ON users(webhook_token)`)
 
@@ -311,6 +347,24 @@ func (db *DB) GetUserIDByWebhookToken(token, secret string) (int64, error) {
 	}
 
 	return 0, fmt.Errorf("invalid webhook token")
+}
+
+// EnsureGmailFromEnv auto-connects the owner's Gmail sync when GMAIL_EMAIL & GMAIL_APP_PASSWORD
+// are set as environment variables (so Gmail stays connected across ephemeral container restarts).
+func (db *DB) EnsureGmailFromEnv(ownerEmail, gmailEmail, gmailAppPassword string) {
+	if strings.TrimSpace(gmailEmail) == "" || strings.TrimSpace(gmailAppPassword) == "" {
+		return
+	}
+	var userID int64
+	if err := db.QueryRow(`SELECT id FROM users WHERE lower(email) = lower(?) LIMIT 1`, ownerEmail).Scan(&userID); err != nil || userID <= 0 {
+		return
+	}
+	_, _ = db.Exec(`
+		INSERT INTO gmail_integrations (user_id, email, app_password, enabled, updated_at)
+		VALUES (?, ?, ?, 1, CURRENT_TIMESTAMP)
+		ON CONFLICT(user_id) DO NOTHING`,
+		userID, strings.TrimSpace(gmailEmail), strings.ReplaceAll(strings.TrimSpace(gmailAppPassword), " ", ""),
+	)
 }
 
 // EnsureOwnerAccount guarantees the single Owner Admin account exists and matches configured credentials.

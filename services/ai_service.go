@@ -88,6 +88,8 @@ var (
 	reWordOla        = regexp.MustCompile(`(?i)\bola\b`)
 	reWordAWS        = regexp.MustCompile(`(?i)\baws\b`)
 	reWordUPI        = regexp.MustCompile(`(?i)\bupi\b`)
+	reAvlBalance     = regexp.MustCompile(`(?i)(?:avl\.?\s*bal\.?|available\s+bal(?:ance)?|clear\s+bal(?:ance)?|closing\s+bal(?:ance)?|bal(?:ance)?\s*(?:is|:))[^\n\r]*`)
+	reAccountMask    = regexp.MustCompile(`(?i)\b(?:a/c|acct|account)\s*(?:no\.?)?\s*[x*]{1,4}[0-9]{2,6}\b`)
 )
 
 // IsNonExpenseMessage detects OTPs, failed transactions, and promotional/balance alerts
@@ -195,31 +197,36 @@ func (s *AIService) parseHeuristically(raw string) *models.AIParsedReceipt {
 		RawSummary:        text,
 	}
 
-	// Extract UPI Ref / UTR number if present
+	// Extract UPI Ref / UTR number if present (from full raw text before stripping)
 	if m := reUPIRef.FindStringSubmatch(text); len(m) > 1 {
 		res.ExternalRef = strings.TrimSpace(m[1])
 	}
 
-	// Extract Currency & Amount via Regex (prefix currency, debit verb, suffix currency, or plain number)
-	if m := rePrefixCurrency.FindStringSubmatch(text); len(m) > 2 {
+	// Strip trailing "Avl. Bal. Rs. 844.55" and masked account numbers ("A/c xx8261") before extracting amount
+	// so we NEVER accidentally pick up the remaining balance or account digits as the transaction amount!
+	amtText := reAvlBalance.ReplaceAllString(text, " ")
+	amtText = reAccountMask.ReplaceAllString(amtText, " ")
+
+	// Extract Currency & Amount via Regex (prefix currency, debit/credit verb, suffix currency, or plain number)
+	if m := rePrefixCurrency.FindStringSubmatch(amtText); len(m) > 2 {
 		cleaned := strings.ReplaceAll(m[2], ",", "")
 		if val, err := strconv.ParseFloat(cleaned, 64); err == nil && val > 0 {
 			res.Amount = val
 		}
 		res.Currency = normalizeCurrencySymbol(m[1])
-	} else if m := reDebitVerbAmt.FindStringSubmatch(text); len(m) > 1 {
+	} else if m := reDebitVerbAmt.FindStringSubmatch(amtText); len(m) > 1 {
 		cleaned := strings.ReplaceAll(m[1], ",", "")
 		if val, err := strconv.ParseFloat(cleaned, 64); err == nil && val > 0 {
 			res.Amount = val
 		}
 		res.Currency = "INR"
-	} else if m := reSuffixCurrency.FindStringSubmatch(text); len(m) > 2 {
+	} else if m := reSuffixCurrency.FindStringSubmatch(amtText); len(m) > 2 {
 		cleaned := strings.ReplaceAll(m[1], ",", "")
 		if val, err := strconv.ParseFloat(cleaned, 64); err == nil && val > 0 {
 			res.Amount = val
 		}
 		res.Currency = normalizeCurrencySymbol(m[2])
-	} else if m := rePlainAmount.FindStringSubmatch(text); len(m) > 1 {
+	} else if m := rePlainAmount.FindStringSubmatch(amtText); len(m) > 1 {
 		if val, err := strconv.ParseFloat(m[1], 64); err == nil && val > 0 {
 			res.Amount = val
 		}

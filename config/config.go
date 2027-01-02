@@ -10,6 +10,8 @@ type Config struct {
 	Port               string
 	JWTSecret          string
 	DBPath             string
+	DatabaseURL        string
+	DatabaseAuthToken  string
 	GeminiAPIKey       string
 	GeminiModel        string
 	ExchangeRateAPIKey string
@@ -24,6 +26,8 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string
+	GmailEmail         string
+	GmailAppPassword   string
 }
 
 func Load() *Config {
@@ -42,6 +46,8 @@ func Load() *Config {
 		Port:               getEnv("PORT", "8080"),
 		JWTSecret:          getEnv("JWT_SECRET", "pulsematrix-super-secret-jwt-key-2026"),
 		DBPath:             getEnv("DB_PATH", "./data/pulsematrix.db"),
+		DatabaseURL:        strings.TrimSpace(getEnv("DATABASE_URL", "")),
+		DatabaseAuthToken:  strings.TrimSpace(getEnv("DATABASE_AUTH_TOKEN", "")),
 		GeminiAPIKey:       getEnv("GEMINI_API_KEY", ""),
 		GeminiModel:        getEnv("GEMINI_MODEL", "gemini-2.0-flash"),
 		ExchangeRateAPIKey: getEnv("EXCHANGERATE_API_KEY", ""),
@@ -56,6 +62,8 @@ func Load() *Config {
 		GoogleClientID:     strings.TrimSpace(getEnv("GOOGLE_CLIENT_ID", "")),
 		GoogleClientSecret: strings.TrimSpace(getEnv("GOOGLE_CLIENT_SECRET", "")),
 		GoogleRedirectURL:  strings.TrimSpace(getEnv("GOOGLE_REDIRECT_URL", "")),
+		GmailEmail:         strings.TrimSpace(getEnv("GMAIL_EMAIL", "")),
+		GmailAppPassword:   strings.ReplaceAll(strings.TrimSpace(getEnv("GMAIL_APP_PASSWORD", "")), " ", ""),
 	}
 }
 

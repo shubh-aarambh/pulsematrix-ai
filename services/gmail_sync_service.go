@@ -141,8 +141,8 @@ func (g *GmailSyncService) SyncUser(userID int64, emailAddr, appPassword string)
 		return summary, fmt.Errorf("failed to open INBOX: %w", err)
 	}
 
-	// Search messages from the last 5 days
-	sinceDate := time.Now().AddDate(0, 0, -5).Format("02-Jan-2006")
+	// Search messages from the last 30 days (never deletes old transactions)
+	sinceDate := time.Now().AddDate(0, 0, -30).Format("02-Jan-2006")
 	searchLines, err := ic.cmd("SEARCH SINCE " + sinceDate)
 	if err != nil {
 		return summary, fmt.Errorf("Gmail search failed: %w", err)
@@ -156,9 +156,9 @@ func (g *GmailSyncService) SyncUser(userID int64, emailAddr, appPassword string)
 		}
 	}
 
-	// Process at most the 25 most recent emails to stay fast
-	if len(seqNums) > 25 {
-		seqNums = seqNums[len(seqNums)-25:]
+	// Process up to the 60 most recent emails per sync cycle
+	if len(seqNums) > 60 {
+		seqNums = seqNums[len(seqNums)-60:]
 	}
 
 	for i := len(seqNums) - 1; i >= 0; i-- {

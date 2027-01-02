@@ -67,7 +67,7 @@
                 <div class="goal-actions">
                     <form action="/goals/contribute" method="POST" class="contribute-form">
                         <input type="hidden" name="id" value="{{.ID}}">
-                        <input type="number" step="500" min="1" name="amount" class="form-control form-control-sm" placeholder="Amount (₹)" required>
+                        <input type="number" step="any" min="0.01" name="amount" class="form-control form-control-sm" placeholder="Amount (₹)" required>
                         <button type="submit" class="btn btn-sm btn-success">Deposit</button>
                     </form>
                     <form action="/goals/delete" method="POST" onsubmit="return pmConfirmForm(event, this, 'Remove Savings Goal', 'Delete this savings goal permanently?', 'Remove');">
@@ -115,7 +115,7 @@
 
                 <form action="/budgets/update" method="POST" class="budget-edit-row">
                     <input type="hidden" name="id" value="{{.ID}}">
-                    <input type="number" step="500" min="0" name="monthly_limit" class="form-control form-control-sm" value="{{printf "%.0f" .MonthlyLimit}}" aria-label="Monthly Limit INR">
+                    <input type="number" step="any" min="0" name="monthly_limit" class="form-control form-control-sm" value="{{printf "%.0f" .MonthlyLimit}}" aria-label="Monthly Limit INR">
                     <button type="submit" class="btn btn-sm btn-secondary">Save limit</button>
                 </form>
             </div>
@@ -145,11 +145,11 @@
                     </div>
                     <div class="form-group">
                         <label>Target amount (₹ INR)</label>
-                        <input type="number" step="1000" min="1" name="target_amount" class="form-control" placeholder="250000" required>
+                        <input type="number" step="any" min="1" name="target_amount" class="form-control" placeholder="250000" required>
                     </div>
                     <div class="form-group">
                         <label>Already saved (₹ INR)</label>
-                        <input type="number" step="500" min="0" name="current_amount" class="form-control" value="0">
+                        <input type="number" step="any" min="0" name="current_amount" class="form-control" value="0">
                     </div>
                 </div>
                 <div class="form-group">
@@ -190,7 +190,7 @@
                     </div>
                     <div class="form-group">
                         <label>Monthly limit (₹)</label>
-                        <input type="number" step="500" min="0" name="monthly_limit" class="form-control" value="5000">
+                        <input type="number" step="any" min="0" name="monthly_limit" class="form-control" value="5000">
                     </div>
                     <div class="form-group">
                         <label>Tag color</label>
