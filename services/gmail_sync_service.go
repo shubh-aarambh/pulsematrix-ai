@@ -4,13 +4,16 @@ import (
 	"bufio"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
+	"net/http"
 	"net/mail"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,16 +23,20 @@ import (
 )
 
 type GmailSyncService struct {
-	DB              *db.DB
-	AIService       *AIService
-	CurrencyService *CurrencyService
+	DB                 *db.DB
+	AIService          *AIService
+	CurrencyService    *CurrencyService
+	GoogleClientID     string
+	GoogleClientSecret string
 }
 
-func NewGmailSyncService(database *db.DB, ai *AIService, cs *CurrencyService) *GmailSyncService {
+func NewGmailSyncService(database *db.DB, ai *AIService, cs *CurrencyService, googleClientID, googleClientSecret string) *GmailSyncService {
 	return &GmailSyncService{
-		DB:              database,
-		AIService:       ai,
-		CurrencyService: cs,
+		DB:                 database,
+		AIService:          ai,
+		CurrencyService:    cs,
+		GoogleClientID:     strings.TrimSpace(googleClientID),
+		GoogleClientSecret: strings.TrimSpace(googleClientSecret),
 	}
 }
 
@@ -74,30 +81,386 @@ func IsBankTransactionEmail(combined string) bool {
 	return true
 }
 
-// SyncAllEnabledUsers polls Gmail for every user who has enabled built-in Gmail sync.
+// SyncAllEnabledUsers polls Gmail (via OAuth REST API or IMAP) for every enabled user.
 func (g *GmailSyncService) SyncAllEnabledUsers() {
-	rows, err := g.DB.Query(`SELECT user_id, email, app_password FROM gmail_integrations WHERE enabled = 1 AND email != '' AND app_password != ''`)
+	rows, err := g.DB.Query(`
+		SELECT user_id, COALESCE(auth_mode, 'imap'), COALESCE(email, ''), COALESCE(app_password, ''),
+		       COALESCE(access_token, ''), COALESCE(refresh_token, ''), COALESCE(token_expiry, '')
+		FROM gmail_integrations
+		WHERE enabled = 1 AND email != ''`)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
 
 	type cfgRow struct {
-		userID int64
-		email  string
-		pass   string
+		userID       int64
+		authMode     string
+		email        string
+		pass         string
+		accessToken  string
+		refreshToken string
+		tokenExpiry  string
 	}
 	var list []cfgRow
 	for rows.Next() {
 		var r cfgRow
-		if rows.Scan(&r.userID, &r.email, &r.pass) == nil {
+		if rows.Scan(&r.userID, &r.authMode, &r.email, &r.pass, &r.accessToken, &r.refreshToken, &r.tokenExpiry) == nil {
 			list = append(list, r)
 		}
 	}
 
 	for _, item := range list {
-		_, _ = g.SyncUser(item.userID, item.email, item.pass)
+		if item.authMode == "oauth" && (item.refreshToken != "" || item.accessToken != "") {
+			_, _ = g.SyncUserOAuth(item.userID, item.email, item.accessToken, item.refreshToken, item.tokenExpiry)
+		} else if item.pass != "" {
+			_, _ = g.SyncUser(item.userID, item.email, item.pass)
+		}
 	}
+}
+
+// RefreshOAuthToken exchanges a stored Google refresh_token for a fresh access_token.
+func (g *GmailSyncService) RefreshOAuthToken(userID int64, refreshToken string) (string, error) {
+	if g.GoogleClientID == "" || g.GoogleClientSecret == "" || strings.TrimSpace(refreshToken) == "" {
+		return "", fmt.Errorf("Gmail OAuth refresh token not available; please reconnect Gmail with Google")
+	}
+	form := url.Values{}
+	form.Set("client_id", g.GoogleClientID)
+	form.Set("client_secret", g.GoogleClientSecret)
+	form.Set("refresh_token", refreshToken)
+	form.Set("grant_type", "refresh_token")
+
+	client := &http.Client{Timeout: 12 * time.Second}
+	resp, err := client.PostForm("https://oauth2.googleapis.com/token", form)
+	if err != nil {
+		return "", fmt.Errorf("failed to refresh Gmail token: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var tok struct {
+		AccessToken string `json:"access_token"`
+		ExpiresIn   int    `json:"expires_in"`
+		Error       string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil || tok.AccessToken == "" {
+		return "", fmt.Errorf("Google token refresh failed (%s) — please reconnect Gmail with Google", tok.Error)
+	}
+
+	expiry := time.Now().Add(time.Duration(tok.ExpiresIn-60) * time.Second).UTC().Format(time.RFC3339)
+	_, _ = g.DB.Exec(`UPDATE gmail_integrations SET access_token = ?, token_expiry = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?`, tok.AccessToken, expiry, userID)
+	return tok.AccessToken, nil
+}
+
+// SyncUserOAuth fetches recent bank/UPI emails via the official Gmail REST API (1-Click Google OAuth).
+func (g *GmailSyncService) SyncUserOAuth(userID int64, emailAddr, accessToken, refreshToken, tokenExpiry string) (*GmailSyncSummary, error) {
+	summary := &GmailSyncSummary{}
+
+	// Refresh token if missing or expired
+	needsRefresh := strings.TrimSpace(accessToken) == ""
+	if !needsRefresh && strings.TrimSpace(tokenExpiry) != "" {
+		if exp, err := time.Parse(time.RFC3339, tokenExpiry); err == nil && time.Now().After(exp) {
+			needsRefresh = true
+		}
+	}
+	if needsRefresh {
+		fresh, err := g.RefreshOAuthToken(userID, refreshToken)
+		if err != nil {
+			return summary, err
+		}
+		accessToken = fresh
+	}
+
+	client := &http.Client{Timeout: 20 * time.Second}
+	q := url.QueryEscape(`newer_than:30d (debited OR credited OR "received in" OR UPI OR slice OR "spent on")`)
+	listURL := "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=40&q=" + q
+
+	req, _ := http.NewRequest("GET", listURL, nil)
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := client.Do(req)
+	if err != nil {
+		return summary, fmt.Errorf("Gmail API request failed: %w", err)
+	}
+
+	// Retry once on 401 by refreshing token
+	if resp.StatusCode == http.StatusUnauthorized && refreshToken != "" {
+		resp.Body.Close()
+		fresh, rErr := g.RefreshOAuthToken(userID, refreshToken)
+		if rErr != nil {
+			return summary, rErr
+		}
+		accessToken = fresh
+		req, _ = http.NewRequest("GET", listURL, nil)
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+		resp, err = client.Do(req)
+		if err != nil {
+			return summary, fmt.Errorf("Gmail API retry failed: %w", err)
+		}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return summary, fmt.Errorf("Gmail API returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var listResp struct {
+		Messages []struct {
+			ID string `json:"id"`
+		} `json:"messages"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&listResp); err != nil {
+		return summary, fmt.Errorf("failed to parse Gmail list response: %w", err)
+	}
+
+	for _, m := range listResp.Messages {
+		msgKey := "gmailapi:" + m.ID
+		var seen int
+		if err := g.DB.QueryRow(`SELECT 1 FROM processed_external_refs WHERE user_id = ? AND external_ref = ? LIMIT 1`, userID, msgKey).Scan(&seen); err == nil && seen == 1 {
+			summary.Skipped++
+			continue
+		}
+
+		msgURL := fmt.Sprintf("https://gmail.googleapis.com/gmail/v1/users/me/messages/%s?format=full", m.ID)
+		mReq, _ := http.NewRequest("GET", msgURL, nil)
+		mReq.Header.Set("Authorization", "Bearer "+accessToken)
+		mResp, err := client.Do(mReq)
+		if err != nil || mResp.StatusCode != http.StatusOK {
+			if mResp != nil {
+				mResp.Body.Close()
+			}
+			continue
+		}
+
+		var fullMsg gmailAPIMessage
+		err = json.NewDecoder(mResp.Body).Decode(&fullMsg)
+		mResp.Body.Close()
+		if err != nil {
+			continue
+		}
+
+		summary.Scanned++
+		from, subject, rfcMsgID, bodyText := extractGmailAPIFields(&fullMsg)
+		if rfcMsgID != "" {
+			altKey := "gmail:" + strings.Trim(rfcMsgID, "<> ")
+			if err := g.DB.QueryRow(`SELECT 1 FROM processed_external_refs WHERE user_id = ? AND external_ref = ? LIMIT 1`, userID, altKey).Scan(&seen); err == nil && seen == 1 {
+				_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, msgKey)
+				summary.Skipped++
+				continue
+			}
+		}
+
+		if g.ingestParsedEmail(userID, from, subject, msgKey, bodyText) {
+			summary.Imported++
+		} else {
+			summary.Skipped++
+		}
+	}
+
+	_, _ = g.DB.Exec(`UPDATE gmail_integrations SET last_sync_at = CURRENT_TIMESTAMP, last_error = '' WHERE user_id = ?`, userID)
+	return summary, nil
+}
+
+type gmailAPIMessage struct {
+	ID      string           `json:"id"`
+	Snippet string           `json:"snippet"`
+	Payload *gmailAPIPayload `json:"payload"`
+}
+
+type gmailAPIPayload struct {
+	MimeType string `json:"mimeType"`
+	Headers  []struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	} `json:"headers"`
+	Body *struct {
+		Data string `json:"data"`
+	} `json:"body"`
+	Parts []*gmailAPIPayload `json:"parts"`
+}
+
+func extractGmailAPIFields(msg *gmailAPIMessage) (from, subject, rfcMsgID, body string) {
+	if msg == nil || msg.Payload == nil {
+		return "", "", "", ""
+	}
+	for _, h := range msg.Payload.Headers {
+		switch strings.ToLower(h.Name) {
+		case "from":
+			from = h.Value
+		case "subject":
+			subject = h.Value
+		case "message-id":
+			rfcMsgID = h.Value
+		}
+	}
+	plain, html := collectGmailAPIParts(msg.Payload)
+	if strings.TrimSpace(plain) != "" {
+		body = plain
+	} else if strings.TrimSpace(html) != "" {
+		body = stripHTML(html)
+	} else {
+		body = msg.Snippet
+	}
+	if len(body) > 1500 {
+		body = body[:1500]
+	}
+	return from, subject, rfcMsgID, strings.TrimSpace(body)
+}
+
+func collectGmailAPIParts(p *gmailAPIPayload) (plain, html string) {
+	if p == nil {
+		return "", ""
+	}
+	if p.Body != nil && p.Body.Data != "" {
+		if decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(p.Body.Data, "=")); err == nil {
+			mt := strings.ToLower(p.MimeType)
+			if strings.Contains(mt, "text/plain") {
+				plain = string(decoded)
+			} else if strings.Contains(mt, "text/html") {
+				html = string(decoded)
+			}
+		}
+	}
+	for _, child := range p.Parts {
+		cp, ch := collectGmailAPIParts(child)
+		if plain == "" && cp != "" {
+			plain = cp
+		}
+		if html == "" && ch != "" {
+			html = ch
+		}
+	}
+	return plain, html
+}
+
+func (g *GmailSyncService) ingestParsedEmail(userID int64, from, subject, msgKey, bodyText string) bool {
+	combined := strings.TrimSpace(subject + "\n" + bodyText)
+	if len(combined) < 10 {
+		return false
+	}
+	if !IsBankTransactionEmail(combined) {
+		return false
+	}
+	if ignore, _ := g.AIService.IsNonExpenseMessage(combined); ignore {
+		return false
+	}
+
+	parsed, err := g.AIService.ParseReceiptOrText(combined)
+	if err != nil || parsed == nil || parsed.Amount <= 0 {
+		return false
+	}
+
+	extRef := strings.TrimSpace(parsed.ExternalRef)
+	if extRef == "" {
+		extRef = msgKey
+	}
+
+	if extRef != "" {
+		var seen int
+		if err := g.DB.QueryRow(`SELECT 1 FROM processed_external_refs WHERE user_id = ? AND external_ref = ? LIMIT 1`, userID, extRef).Scan(&seen); err == nil && seen == 1 {
+			return false
+		}
+		var exists int64
+		if err := g.DB.QueryRow(`SELECT id FROM transactions WHERE user_id = ? AND external_ref = ? LIMIT 1`, userID, extRef).Scan(&exists); err == nil && exists > 0 {
+			_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, extRef)
+			return false
+		}
+	}
+
+	txDirectionType := "expense"
+	if strings.EqualFold(parsed.SuggestedCategory, "Salary & Income") {
+		txDirectionType = "income"
+	}
+	oppositeType := "income"
+	if txDirectionType == "income" {
+		oppositeType = "expense"
+	}
+	var pairedID int64
+	if err := g.DB.QueryRow(`
+		SELECT t.id
+		FROM transactions t
+		LEFT JOIN categories c ON t.category_id = c.id
+		WHERE t.user_id = ? AND ABS(t.original_amount - ?) < 0.01 AND t.date = ?
+		  AND COALESCE(c.type, 'expense') = ?
+		  AND t.source IN ('sms_auto_sync', 'payment_app_api', 'gmail_auto_sync')
+		  AND t.created_at >= datetime('now', '-2 minutes')
+		LIMIT 1`, userID, parsed.Amount, parsed.Date, oppositeType).Scan(&pairedID); err == nil && pairedID > 0 {
+		_, _ = g.DB.Exec(`DELETE FROM transactions WHERE id = ? AND user_id = ?`, pairedID, userID)
+		if extRef != "" {
+			_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, extRef)
+		}
+		if msgKey != "" {
+			_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, msgKey)
+		}
+		return false
+	}
+
+	var recentID int64
+	if err := g.DB.QueryRow(`
+		SELECT t.id
+		FROM transactions t
+		LEFT JOIN categories c ON t.category_id = c.id
+		WHERE t.user_id = ? AND ABS(t.original_amount - ?) < 0.01 AND t.date = ?
+		  AND COALESCE(c.type, 'expense') = ?
+		  AND t.source IN ('sms_auto_sync', 'payment_app_api', 'gmail_auto_sync')
+		  AND t.created_at >= datetime('now', '-5 minutes')
+		LIMIT 1`, userID, parsed.Amount, parsed.Date, txDirectionType).Scan(&recentID); err == nil && recentID > 0 {
+		return false
+	}
+
+	baseAmount, rate, _ := g.CurrencyService.Convert(parsed.Amount, parsed.Currency, "INR")
+
+	var catID *int64
+	if parsed.SuggestedCategory != "" {
+		var cid int64
+		if err := g.DB.QueryRow(`SELECT id FROM categories WHERE user_id = ? AND name = ?`, userID, parsed.SuggestedCategory).Scan(&cid); err == nil && cid > 0 {
+			catID = &cid
+		}
+	}
+	if catID == nil && txDirectionType == "income" {
+		var cid int64
+		if err := g.DB.QueryRow(`SELECT id FROM categories WHERE user_id = ? AND type = 'income' LIMIT 1`, userID).Scan(&cid); err == nil && cid > 0 {
+			catID = &cid
+		}
+	}
+
+	method := parsed.PaymentMethod
+	if method == "" {
+		method = "Gmail Bank Alert"
+	}
+	desc := "Auto-synced from Gmail"
+	if from != "" {
+		desc = fmt.Sprintf("Gmail (%s)", truncateStr(from, 36))
+	}
+	if parsed.ExternalRef != "" {
+		desc += fmt.Sprintf(" · Ref %s", parsed.ExternalRef)
+	}
+
+	isAnomaly := 0
+	if parsed.IsAnomaly {
+		isAnomaly = 1
+	}
+
+	_, err = g.DB.Exec(`
+		INSERT INTO transactions (
+			user_id, category_id, amount, original_amount, original_currency, exchange_rate,
+			vendor, description, date, source, payment_method, is_recurring, is_anomaly, anomaly_reason, external_ref
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'gmail_auto_sync', ?, 0, ?, ?, ?)`,
+		userID, catID, baseAmount, parsed.Amount, parsed.Currency, rate,
+		parsed.Vendor, desc, parsed.Date, method, isAnomaly, parsed.AnomalyReason, extRef,
+	)
+	if err != nil {
+		return false
+	}
+	if extRef != "" {
+		_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, extRef)
+	}
+	if msgKey != "" && msgKey != extRef {
+		_, _ = g.DB.Exec(`INSERT OR IGNORE INTO processed_external_refs (user_id, external_ref) VALUES (?, ?)`, userID, msgKey)
+	}
+	_, _ = g.DB.Exec(`INSERT INTO audit_logs (user_id, action, details) VALUES (?, 'gmail_payment_synced', ?)`,
+		userID, fmt.Sprintf("Gmail Sync: %.2f %s (₹%.2f INR) — %s (%s)", parsed.Amount, parsed.Currency, baseAmount, parsed.Vendor, parsed.SuggestedCategory),
+	)
+	return true
 }
 
 // SyncUser connects to Gmail IMAP over TLS, fetches recent bank/UPI emails without marking them read,

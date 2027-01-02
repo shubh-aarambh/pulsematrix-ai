@@ -230,6 +230,10 @@ CREATE INDEX IF NOT EXISTS idx_networth_user          ON net_worth_items(user_id
 	_ = db.ensureColumn("users", "webhook_token", "TEXT DEFAULT ''")
 	_ = db.ensureColumn("transactions", "external_ref", "TEXT DEFAULT ''")
 	_ = db.ensureColumn("split_expenses", "group_name", "TEXT NOT NULL DEFAULT ''")
+	_ = db.ensureColumn("gmail_integrations", "auth_mode", "TEXT NOT NULL DEFAULT 'imap'")
+	_ = db.ensureColumn("gmail_integrations", "access_token", "TEXT NOT NULL DEFAULT ''")
+	_ = db.ensureColumn("gmail_integrations", "refresh_token", "TEXT NOT NULL DEFAULT ''")
+	_ = db.ensureColumn("gmail_integrations", "token_expiry", "TEXT NOT NULL DEFAULT ''")
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_transactions_extref ON transactions(user_id, external_ref)`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_users_webhook_token ON users(webhook_token)`)
 

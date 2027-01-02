@@ -101,7 +101,7 @@ func main() {
 	aiService := services.NewAIService(cfg)
 	currencyService := services.NewCurrencyService(cfg)
 	intelService := services.NewIntelligenceService(database)
-	gmailSyncService := services.NewGmailSyncService(database, aiService, currencyService)
+	gmailSyncService := services.NewGmailSyncService(database, aiService, currencyService, cfg.GoogleClientID, cfg.GoogleClientSecret)
 	workerService := services.NewWorkerService(database, currencyService, metricsService)
 	workerService.SetGmailSync(gmailSyncService)
 
@@ -297,7 +297,7 @@ func main() {
 	analyticsH := &handlers.AnalyticsHandler{DB: database, Templates: analyticsTmpl, IntelService: intelService, CurrencyService: currencyService}
 	subH := &handlers.SubscriptionsHandler{DB: database, Templates: subTmpl, CurrencyService: currencyService}
 	aiH := handlers.NewAIHandler(database, aiService, intelService, currencyService, aiAdvisorTmpl)
-	bankH := handlers.NewBankSyncHandler(database, bankSyncTmpl, aiService, currencyService, metricsService, gmailSyncService, cfg.JWTSecret, cfg.WebhookSecret)
+	bankH := handlers.NewBankSyncHandler(database, bankSyncTmpl, aiService, currencyService, metricsService, gmailSyncService, cfg.JWTSecret, cfg.WebhookSecret, cfg.GoogleClientID, cfg.GoogleClientSecret)
 	adminH := handlers.NewAdminHandler(database, adminTmpl, currencyService, metricsService, workerService)
 
 	r := mux.NewRouter()
@@ -429,6 +429,8 @@ func main() {
 	authed.HandleFunc("/bank-sync", bankH.Show).Methods("GET")
 	authed.HandleFunc("/bank-sync/rotate-token", bankH.RotateToken).Methods("POST")
 	authed.HandleFunc("/bank-sync/gmail/connect", bankH.ConnectGmail).Methods("POST")
+	authed.HandleFunc("/bank-sync/gmail/oauth/start", bankH.GmailOAuthStart).Methods("GET")
+	authed.HandleFunc("/bank-sync/gmail/oauth/callback", bankH.GmailOAuthCallback).Methods("GET")
 	authed.HandleFunc("/bank-sync/gmail/sync", bankH.SyncGmailNow).Methods("POST")
 	authed.HandleFunc("/bank-sync/gmail/disconnect", bankH.DisconnectGmail).Methods("POST")
 	authed.HandleFunc("/api/user/webhook-token", bankH.GetWebhookTokenAPI).Methods("GET")

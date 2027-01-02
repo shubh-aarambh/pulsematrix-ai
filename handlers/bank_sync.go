@@ -3,7 +3,9 @@ package handlers
 import (
 	"bytes"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -21,27 +23,39 @@ import (
 )
 
 type BankSyncHandler struct {
-	DB               *db.DB
-	Templates        *template.Template
-	AIService        *services.AIService
-	CurrencyService  *services.CurrencyService
-	MetricsService   *services.MetricsService
-	GmailSyncService *services.GmailSyncService
-	JWTSecret        string
-	WebhookSecret    string
+	DB                 *db.DB
+	Templates          *template.Template
+	AIService          *services.AIService
+	CurrencyService    *services.CurrencyService
+	MetricsService     *services.MetricsService
+	GmailSyncService   *services.GmailSyncService
+	JWTSecret          string
+	WebhookSecret      string
+	GoogleClientID     string
+	GoogleClientSecret string
 }
 
-func NewBankSyncHandler(database *db.DB, tmpl *template.Template, ai *services.AIService, cs *services.CurrencyService, ms *services.MetricsService, gs *services.GmailSyncService, jwtSecret, webhookSecret string) *BankSyncHandler {
+func NewBankSyncHandler(database *db.DB, tmpl *template.Template, ai *services.AIService, cs *services.CurrencyService, ms *services.MetricsService, gs *services.GmailSyncService, jwtSecret, webhookSecret, googleClientID, googleClientSecret string) *BankSyncHandler {
 	return &BankSyncHandler{
-		DB:               database,
-		Templates:        tmpl,
-		AIService:        ai,
-		CurrencyService:  cs,
-		MetricsService:   ms,
-		GmailSyncService: gs,
-		JWTSecret:        jwtSecret,
-		WebhookSecret:    webhookSecret,
+		DB:                 database,
+		Templates:          tmpl,
+		AIService:          ai,
+		CurrencyService:    cs,
+		MetricsService:     ms,
+		GmailSyncService:   gs,
+		JWTSecret:          jwtSecret,
+		WebhookSecret:      webhookSecret,
+		GoogleClientID:     strings.TrimSpace(googleClientID),
+		GoogleClientSecret: strings.TrimSpace(googleClientSecret),
 	}
+}
+
+func (h *BankSyncHandler) gmailOAuthCallbackURL(r *http.Request) string {
+	scheme := "http"
+	if isHTTPS(r) {
+		scheme = "https"
+	}
+	return fmt.Sprintf("%s://%s/bank-sync/gmail/oauth/callback", scheme, r.Host)
 }
 
 // extractWebhookToken looks for a per-user API key in X-API-Key, Authorization: Bearer pm_..., or ?token=...
@@ -193,10 +207,10 @@ func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
 
 	webhookToken, _ := h.DB.EnsureUserWebhookToken(userID, h.JWTSecret)
 
-	var gmailEmail, gmailLastSync, gmailLastErr string
+	var gmailEmail, gmailLastSync, gmailLastErr, gmailAuthMode string
 	var gmailEnabled int
-	_ = h.DB.QueryRow(`SELECT COALESCE(email, ''), COALESCE(enabled, 0), COALESCE(last_sync_at, ''), COALESCE(last_error, '') FROM gmail_integrations WHERE user_id = ?`, userID).Scan(
-		&gmailEmail, &gmailEnabled, &gmailLastSync, &gmailLastErr,
+	_ = h.DB.QueryRow(`SELECT COALESCE(email, ''), COALESCE(enabled, 0), COALESCE(last_sync_at, ''), COALESCE(last_error, ''), COALESCE(auth_mode, 'imap') FROM gmail_integrations WHERE user_id = ?`, userID).Scan(
+		&gmailEmail, &gmailEnabled, &gmailLastSync, &gmailLastErr, &gmailAuthMode,
 	)
 
 	viewCtx["Title"] = "Integrations"
@@ -205,13 +219,163 @@ func (h *BankSyncHandler) Show(w http.ResponseWriter, r *http.Request) {
 	viewCtx["WebhookToken"] = webhookToken
 	viewCtx["GmailConnected"] = gmailEnabled == 1 && gmailEmail != ""
 	viewCtx["GmailEmail"] = gmailEmail
+	viewCtx["GmailAuthMode"] = gmailAuthMode
 	viewCtx["GmailLastSync"] = gmailLastSync
 	viewCtx["GmailLastError"] = gmailLastErr
+	viewCtx["GoogleOAuthEnabled"] = h.GoogleClientID != "" && h.GoogleClientSecret != ""
+	viewCtx["GmailCallbackURL"] = h.gmailOAuthCallbackURL(r)
 	viewCtx["FlashSuccess"] = r.URL.Query().Get("success")
 	viewCtx["Error"] = r.URL.Query().Get("error")
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = h.Templates.Execute(w, viewCtx)
+}
+
+// GmailOAuthStart launches 1-click Google OAuth consent with gmail.readonly scope.
+func (h *BankSyncHandler) GmailOAuthStart(w http.ResponseWriter, r *http.Request) {
+	if h.GoogleClientID == "" || h.GoogleClientSecret == "" {
+		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape("Google OAuth is not configured on the server yet."), http.StatusSeeOther)
+		return
+	}
+
+	stateBytes := make([]byte, 24)
+	if _, err := rand.Read(stateBytes); err != nil {
+		http.Redirect(w, r, "/bank-sync?error=Could+not+initialize+Gmail+OAuth", http.StatusSeeOther)
+		return
+	}
+	state := hex.EncodeToString(stateBytes)
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     "gmail_oauth_state",
+		Value:    state,
+		Path:     "/",
+		MaxAge:   600,
+		HttpOnly: true,
+		Secure:   isHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	params := url.Values{}
+	params.Set("client_id", h.GoogleClientID)
+	params.Set("redirect_uri", h.gmailOAuthCallbackURL(r))
+	params.Set("response_type", "code")
+	params.Set("scope", "https://www.googleapis.com/auth/gmail.readonly openid email")
+	params.Set("access_type", "offline")
+	params.Set("prompt", "consent select_account")
+	params.Set("state", state)
+
+	http.Redirect(w, r, "https://accounts.google.com/o/oauth2/v2/auth?"+params.Encode(), http.StatusTemporaryRedirect)
+}
+
+// GmailOAuthCallback exchanges the Google code for access+refresh tokens, saves them, and runs an initial sync.
+func (h *BankSyncHandler) GmailOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	userID := r.Context().Value(middleware.UserIDKey).(int64)
+
+	if oauthErr := strings.TrimSpace(r.URL.Query().Get("error")); oauthErr != "" {
+		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape("Google Gmail permission was cancelled."), http.StatusSeeOther)
+		return
+	}
+
+	stateCookie, err := r.Cookie("gmail_oauth_state")
+	http.SetCookie(w, &http.Cookie{
+		Name:     "gmail_oauth_state",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   isHTTPS(r),
+		SameSite: http.SameSiteLaxMode,
+	})
+	queryState := strings.TrimSpace(r.URL.Query().Get("state"))
+	if err != nil || stateCookie == nil || queryState == "" ||
+		subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(queryState)) != 1 {
+		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape("Gmail OAuth session expired. Please try again."), http.StatusSeeOther)
+		return
+	}
+
+	code := strings.TrimSpace(r.URL.Query().Get("code"))
+	if code == "" {
+		http.Redirect(w, r, "/bank-sync?error=Missing+authorization+code+from+Google", http.StatusSeeOther)
+		return
+	}
+
+	httpClient := &http.Client{Timeout: 15 * time.Second}
+	form := url.Values{}
+	form.Set("code", code)
+	form.Set("client_id", h.GoogleClientID)
+	form.Set("client_secret", h.GoogleClientSecret)
+	form.Set("redirect_uri", h.gmailOAuthCallbackURL(r))
+	form.Set("grant_type", "authorization_code")
+
+	tokResp, err := httpClient.PostForm("https://oauth2.googleapis.com/token", form)
+	if err != nil {
+		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape("Could not reach Google token server."), http.StatusSeeOther)
+		return
+	}
+	defer tokResp.Body.Close()
+
+	var tok struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int    `json:"expires_in"`
+		Error        string `json:"error"`
+	}
+	if err := json.NewDecoder(tokResp.Body).Decode(&tok); err != nil || tok.AccessToken == "" {
+		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape("Google token exchange failed: "+tok.Error), http.StatusSeeOther)
+		return
+	}
+
+	// Fetch connected Gmail address
+	uReq, _ := http.NewRequest("GET", "https://www.googleapis.com/oauth2/v2/userinfo", nil)
+	uReq.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	uResp, err := httpClient.Do(uReq)
+	gmailAddr := ""
+	if err == nil && uResp != nil {
+		defer uResp.Body.Close()
+		var uInfo struct {
+			Email string `json:"email"`
+		}
+		if json.NewDecoder(uResp.Body).Decode(&uInfo) == nil {
+			gmailAddr = strings.TrimSpace(uInfo.Email)
+		}
+	}
+	if gmailAddr == "" {
+		_ = h.DB.QueryRow(`SELECT email FROM users WHERE id = ?`, userID).Scan(&gmailAddr)
+	}
+
+	expiry := time.Now().Add(time.Duration(tok.ExpiresIn-60) * time.Second).UTC().Format(time.RFC3339)
+
+	// Keep existing refresh token if Google didn't reissue one
+	if tok.RefreshToken == "" {
+		var prevRefresh string
+		_ = h.DB.QueryRow(`SELECT COALESCE(refresh_token, '') FROM gmail_integrations WHERE user_id = ?`, userID).Scan(&prevRefresh)
+		tok.RefreshToken = prevRefresh
+	}
+
+	_, _ = h.DB.Exec(`
+		INSERT INTO gmail_integrations (user_id, email, app_password, auth_mode, access_token, refresh_token, token_expiry, enabled, last_sync_at, last_error, updated_at)
+		VALUES (?, ?, '', 'oauth', ?, ?, ?, 1, CURRENT_TIMESTAMP, '', CURRENT_TIMESTAMP)
+		ON CONFLICT(user_id) DO UPDATE SET
+			email = excluded.email,
+			auth_mode = 'oauth',
+			access_token = excluded.access_token,
+			refresh_token = CASE WHEN excluded.refresh_token != '' THEN excluded.refresh_token ELSE gmail_integrations.refresh_token END,
+			token_expiry = excluded.token_expiry,
+			enabled = 1,
+			last_error = '',
+			updated_at = CURRENT_TIMESTAMP`,
+		userID, gmailAddr, tok.AccessToken, tok.RefreshToken, expiry,
+	)
+
+	summary, syncErr := h.GmailSyncService.SyncUserOAuth(userID, gmailAddr, tok.AccessToken, tok.RefreshToken, expiry)
+	if syncErr != nil {
+		_, _ = h.DB.Exec(`UPDATE gmail_integrations SET last_error = ? WHERE user_id = ?`, syncErr.Error(), userID)
+		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape("Gmail connected, but initial sync failed: "+syncErr.Error()), http.StatusSeeOther)
+		return
+	}
+
+	msg := fmt.Sprintf("Gmail connected via Google! Scanned %d recent emails and synced %d transactions.", summary.Scanned, summary.Imported)
+	http.Redirect(w, r, "/bank-sync?success="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 func (h *BankSyncHandler) ConnectGmail(w http.ResponseWriter, r *http.Request) {
@@ -255,12 +419,24 @@ func (h *BankSyncHandler) ConnectGmail(w http.ResponseWriter, r *http.Request) {
 
 func (h *BankSyncHandler) SyncGmailNow(w http.ResponseWriter, r *http.Request) {
 	userID := r.Context().Value(middleware.UserIDKey).(int64)
-	var emailAddr, appPass string
-	if err := h.DB.QueryRow(`SELECT email, app_password FROM gmail_integrations WHERE user_id = ? AND enabled = 1`, userID).Scan(&emailAddr, &appPass); err != nil || emailAddr == "" {
+	var authMode, emailAddr, appPass, accessTok, refreshTok, expiry string
+	if err := h.DB.QueryRow(`
+		SELECT COALESCE(auth_mode, 'imap'), COALESCE(email, ''), COALESCE(app_password, ''),
+		       COALESCE(access_token, ''), COALESCE(refresh_token, ''), COALESCE(token_expiry, '')
+		FROM gmail_integrations WHERE user_id = ? AND enabled = 1`, userID).Scan(
+		&authMode, &emailAddr, &appPass, &accessTok, &refreshTok, &expiry,
+	); err != nil || emailAddr == "" {
 		http.Redirect(w, r, "/bank-sync?error=Gmail+is+not+connected+yet", http.StatusSeeOther)
 		return
 	}
-	summary, err := h.GmailSyncService.SyncUser(userID, emailAddr, appPass)
+
+	var summary *services.GmailSyncSummary
+	var err error
+	if authMode == "oauth" {
+		summary, err = h.GmailSyncService.SyncUserOAuth(userID, emailAddr, accessTok, refreshTok, expiry)
+	} else {
+		summary, err = h.GmailSyncService.SyncUser(userID, emailAddr, appPass)
+	}
 	if err != nil {
 		_, _ = h.DB.Exec(`UPDATE gmail_integrations SET last_error = ? WHERE user_id = ?`, err.Error(), userID)
 		http.Redirect(w, r, "/bank-sync?error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
