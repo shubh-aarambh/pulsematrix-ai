@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <link rel="stylesheet" href="/static/css/style.css?v=11">
+    <link rel="stylesheet" href="/static/css/style.css?v=12">
     <script>
         (function() {
             var r = document.documentElement;
@@ -414,71 +414,126 @@
         </div>
     </div>
 
-    <!-- Record Transaction Modal -->
-    <div class="modal-backdrop" id="addTxModal">
-        <div class="modal-card">
-            <div class="modal-header">
-                <h3>Record Transaction</h3>
-                <button class="modal-close" onclick="closeAddTxModal()">&times;</button>
-            </div>
+    <!-- Record Transaction Minimalist 1-Screen Composer Modal -->
+    <div class="modal-backdrop sw-composer-backdrop" id="addTxModal">
+        <div class="modal-card sw-composer-card">
             <form action="/transactions/add" method="POST">
-                <div class="modal-body">
-                    <div class="form-grid">
-                        <div class="form-group">
-                            <label>Merchant / Payee</label>
-                            <input type="text" name="vendor" class="form-control" placeholder="e.g. Swiggy, Uber, Amazon" required>
+                <input type="hidden" name="currency" id="txCompCurrency" value="{{.CurrencyCode}}">
+                <input type="hidden" name="category_id" id="txCompCategory" value="{{range $i, $c := .Categories}}{{if eq $i 0}}{{$c.ID}}{{end}}{{end}}">
+                <input type="hidden" name="payment_method" id="txCompMethod" value="UPI">
+
+                <div class="sw-comp-topbar">
+                    <button type="button" class="sw-comp-icon-btn" onclick="closeAddTxModal()" aria-label="Close">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+                    </button>
+                    <span class="sw-comp-title">Record transaction</span>
+                    <button type="submit" class="sw-comp-save-btn" aria-label="Save transaction" title="Save transaction">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                    </button>
+                </div>
+
+                <!-- 1-Tap Quick Merchant Chips -->
+                <div class="sw-comp-suggest-strip">
+                    <button type="button" class="sw-quick-chip" onclick="pickQuickMerchant('Swiggy')">Swiggy</button>
+                    <button type="button" class="sw-quick-chip" onclick="pickQuickMerchant('Zomato')">Zomato</button>
+                    <button type="button" class="sw-quick-chip" onclick="pickQuickMerchant('Uber')">Uber</button>
+                    <button type="button" class="sw-quick-chip" onclick="pickQuickMerchant('Chai / Coffee')">Chai</button>
+                    <button type="button" class="sw-quick-chip" onclick="pickQuickMerchant('Groceries')">Groceries</button>
+                    <button type="button" class="sw-quick-chip" onclick="pickQuickMerchant('Amazon')">Amazon</button>
+                </div>
+
+                <div class="sw-comp-body">
+                    <div class="sw-underline-row">
+                        <div class="sw-square-icon">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path><path d="M8 7h8"></path><path d="M8 11h8"></path><path d="M8 15h5"></path></svg>
                         </div>
-                        <div class="form-group">
-                            <label>Amount</label>
-                            <input type="number" step="0.01" name="amount" class="form-control" placeholder="0.00" required>
-                        </div>
-                        <div class="form-group">
-                            <label>Currency</label>
-                            <select name="currency" class="form-control">
-                                <option value="INR" {{if eq .CurrencyCode "INR"}}selected{{end}}>INR (₹)</option>
-                                <option value="USD" {{if eq .CurrencyCode "USD"}}selected{{end}}>USD ($)</option>
-                                <option value="EUR" {{if eq .CurrencyCode "EUR"}}selected{{end}}>EUR (€)</option>
-                                <option value="GBP" {{if eq .CurrencyCode "GBP"}}selected{{end}}>GBP (£)</option>
-                                <option value="CAD" {{if eq .CurrencyCode "CAD"}}selected{{end}}>CAD (C$)</option>
-                                <option value="AUD" {{if eq .CurrencyCode "AUD"}}selected{{end}}>AUD (A$)</option>
-                                <option value="JPY" {{if eq .CurrencyCode "JPY"}}selected{{end}}>JPY (¥)</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>Date</label>
-                            <input type="date" name="date" class="form-control" value="{{.TodayISO}}">
-                        </div>
-                        <div class="form-group">
-                            <label>Category</label>
-                            <select name="category_id" class="form-control">
-                                {{range .Categories}}
-                                <option value="{{.ID}}" data-category-name="{{.Name}}">{{.Name}}</option>
-                                {{end}}
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>Payment Method</label>
-                            <select name="payment_method" class="form-control">
-                                <option value="UPI">UPI (GPay / PhonePe / Paytm)</option>
-                                <option value="Credit Card">Credit Card</option>
-                                <option value="Debit Card">Debit Card</option>
-                                <option value="Bank Transfer">NEFT / IMPS / ACH</option>
-                                <option value="Apple Pay">Apple Pay / Wallet</option>
-                            </select>
+                        <input type="text" name="vendor" id="txCompVendor" class="sw-underline-input" placeholder="Enter merchant or payee" required>
+                    </div>
+
+                    <div class="sw-underline-row">
+                        <button type="button" class="sw-square-icon sw-currency-btn" id="txCompCurrencyBtn" onclick="cycleTxCurrency()" title="Tap to change currency">{{.CurrencySymbol}}</button>
+                        <input type="number" step="any" min="0.01" name="amount" id="txCompAmount" class="sw-underline-input sw-amount-input font-mono" placeholder="0.00" required>
+                    </div>
+
+                    <!-- 1-Tap Category Pills -->
+                    <div>
+                        <div class="sw-mini-label">Category</div>
+                        <div class="sw-pill-scroll" id="txCatPillRow">
+                            {{range $i, $c := .Categories}}
+                            <button type="button" class="sw-select-pill {{if eq $i 0}}active{{end}}" onclick="pickTxCategory('{{$c.ID}}', this)">{{$c.Icon}} {{$c.Name}}</button>
+                            {{end}}
                         </div>
                     </div>
-                    <div class="form-group">
-                        <label>Note</label>
-                        <input type="text" name="description" class="form-control" placeholder="Optional note…">
+
+                    <!-- 1-Tap Payment Method Pills -->
+                    <div>
+                        <div class="sw-mini-label">Paid via</div>
+                        <div class="sw-pill-scroll">
+                            <button type="button" class="sw-select-pill active" onclick="pickTxMethod('UPI', this)">UPI</button>
+                            <button type="button" class="sw-select-pill" onclick="pickTxMethod('Google Pay / UPI', this)">GPay</button>
+                            <button type="button" class="sw-select-pill" onclick="pickTxMethod('PhonePe / UPI', this)">PhonePe</button>
+                            <button type="button" class="sw-select-pill" onclick="pickTxMethod('slice / UPI', this)">slice</button>
+                            <button type="button" class="sw-select-pill" onclick="pickTxMethod('Credit Card', this)">Card</button>
+                            <button type="button" class="sw-select-pill" onclick="pickTxMethod('Cash', this)">Cash</button>
+                        </div>
+                    </div>
+
+                    <!-- Optional Date & Note Drawers -->
+                    <div id="txDateDrawer" class="sw-extra-drawer hidden">
+                        <input type="date" name="date" id="txCompDate" class="form-control" value="{{.TodayISO}}">
+                    </div>
+                    <div id="txNoteDrawer" class="sw-extra-drawer hidden">
+                        <input type="text" name="description" id="txCompNote" class="form-control" placeholder="Add an optional note…">
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" onclick="closeAddTxModal()">Cancel</button>
-                    <button type="submit" class="btn btn-primary">Save transaction</button>
+
+                <div class="sw-comp-bottombar">
+                    <div style="display:flex; align-items:center; gap:0.5rem;">
+                        <button type="button" class="sw-bottom-group-btn" onclick="toggleTxDrawer('txDateDrawer')">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                            <span>Today</span>
+                        </button>
+                        <button type="button" class="sw-bottom-group-btn" onclick="toggleTxDrawer('txNoteDrawer')">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="1.8"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+                            <span>Note</span>
+                        </button>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-primary" style="border-radius:10px; padding:0.45rem 1.1rem;">Save</button>
                 </div>
             </form>
         </div>
     </div>
+    <script>
+        (function() {
+            var currs = [{c:'INR',s:'₹'},{c:'USD',s:'$'},{c:'EUR',s:'€'},{c:'GBP',s:'£'}];
+            var ci = 0;
+            window.cycleTxCurrency = function() {
+                ci = (ci + 1) % currs.length;
+                document.getElementById('txCompCurrency').value = currs[ci].c;
+                document.getElementById('txCompCurrencyBtn').textContent = currs[ci].s;
+            };
+            window.pickQuickMerchant = function(name) {
+                var el = document.getElementById('txCompVendor');
+                if (el) { el.value = name; document.getElementById('txCompAmount')?.focus(); }
+            };
+            window.pickTxCategory = function(id, btn) {
+                document.getElementById('txCompCategory').value = id;
+                btn.parentElement.querySelectorAll('.sw-select-pill').forEach(function(b){ b.classList.remove('active'); });
+                btn.classList.add('active');
+            };
+            window.pickTxMethod = function(m, btn) {
+                document.getElementById('txCompMethod').value = m;
+                btn.parentElement.querySelectorAll('.sw-select-pill').forEach(function(b){ b.classList.remove('active'); });
+                btn.classList.add('active');
+            };
+            window.toggleTxDrawer = function(id) {
+                var el = document.getElementById(id);
+                if (!el) return;
+                el.classList.toggle('hidden');
+                if (!el.classList.contains('hidden')) el.querySelector('input')?.focus();
+            };
+        })();
+    </script>
 
     <!-- Account Settings Modal -->
     <div class="modal-backdrop" id="settingsModal">

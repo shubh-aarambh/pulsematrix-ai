@@ -206,86 +206,116 @@
     </div>
 </div>
 
-<!-- Splitwise-Style Add Expense Modal (Multi-Person Equal or Exact Split!) -->
-<div class="modal-backdrop" id="addSplitModal">
-    <div class="modal-card">
-        <div class="modal-header">
-            <h3>Add Splitwise Expense</h3>
-            <button class="modal-close" onclick="closeAddSplitModal()">&times;</button>
-        </div>
-        <form action="/splits/add" method="POST">
-            <div class="modal-body">
-                <!-- Who Paid Toggle -->
-                <input type="hidden" name="direction" id="splitDirInput" value="owed_to_me">
-                <div class="split-dir-toggle">
-                    <button type="button" class="split-dir-opt active-in" id="dirBtnIn" onclick="pickSplitDir('owed_to_me')">Paid by YOU</button>
-                    <button type="button" class="split-dir-opt" id="dirBtnOut" onclick="pickSplitDir('i_owe')">Paid by THEM</button>
-                </div>
+<!-- Splitwise-Style Minimalist Composer Modal -->
+<div class="modal-backdrop sw-composer-backdrop" id="addSplitModal">
+    <div class="modal-card sw-composer-card">
+        <form action="/splits/add" method="POST" id="splitComposerForm" onsubmit="return prepareSplitSubmit()">
+            <input type="hidden" name="person_name" id="splitPeopleHidden">
+            <input type="hidden" name="direction" id="splitDirInput" value="owed_to_me">
+            <input type="hidden" name="split_mode" id="splitModeInput" value="equal">
+            <input type="hidden" name="include_me" id="includeMeInput" value="1">
+            <input type="hidden" name="currency" id="splitCurrencyInput" value="INR">
 
-                <!-- With you and: Friends (comma-separated + quick chips) -->
-                <div class="form-group">
-                    <label>With you and: (separate multiple friends with commas)</label>
-                    <input type="text" name="person_name" id="splitPeopleInput" class="form-control" placeholder="e.g. Aarav, Priya, Rohan" oninput="updateSplitPreview()" required>
-                    {{if .People}}
-                    <div class="sw-quick-friends">
-                        {{range .People}}
-                        <button type="button" class="sw-quick-chip" onclick="appendFriendName('{{.Name}}')">+ {{.Name}}</button>
-                        {{end}}
-                    </div>
-                    {{end}}
-                </div>
-
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label>Description</label>
-                        <input type="text" name="description" class="form-control" placeholder="e.g. Dinner, Goa Cab, Flat Rent" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Amount (₹)</label>
-                        <input type="number" step="any" min="0.01" name="amount" id="splitAmountInput" class="form-control" placeholder="1200" oninput="updateSplitPreview()" required>
-                    </div>
-                </div>
-
-                <!-- Split Method -->
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label>Split type</label>
-                        <select name="split_mode" id="splitModeSelect" class="form-control" onchange="updateSplitPreview()">
-                            <option value="equal" selected>Split total equally</option>
-                            <option value="exact">Exact amount per friend</option>
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label>Group / Trip (optional)</label>
-                        <input type="text" name="group_name" class="form-control" placeholder="e.g. Goa Trip, Flatmates">
-                    </div>
-                </div>
-
-                <label id="includeMeWrap" style="display:flex; align-items:center; gap:0.5rem; font-size:0.84rem; margin:0.25rem 0 0.75rem 0; cursor:pointer;">
-                    <input type="checkbox" name="include_me" id="includeMeCheck" value="1" checked onchange="updateSplitPreview()">
-                    <span>Include me in the equal split (e.g. 2 friends + you = ÷ 3)</span>
-                </label>
-
-                <!-- Live Splitwise Share Preview -->
-                <div id="splitLivePreview" class="sw-live-preview">
-                    Enter friends &amp; amount to see each person's share.
-                </div>
-
-                <input type="hidden" name="currency" value="INR">
-                <input type="hidden" name="due_date" value="{{.TodayISO}}">
+            <!-- Splitwise Top Bar: Back | Title | Checkmark Save -->
+            <div class="sw-comp-topbar">
+                <button type="button" class="sw-comp-icon-btn" onclick="closeAddSplitModal()" aria-label="Close">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+                </button>
+                <span class="sw-comp-title">Add expense</span>
+                <button type="submit" class="sw-comp-save-btn" aria-label="Save expense" title="Save expense">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                </button>
             </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" onclick="closeAddSplitModal()">Cancel</button>
-                <button type="submit" class="btn btn-primary">Save Expense</button>
+
+            <!-- "With you and:" Token Pill Bar -->
+            <div class="sw-comp-with-bar" onclick="document.getElementById('splitPersonInput').focus()">
+                <span class="sw-comp-with-label">With <strong>you</strong> and:</span>
+                <div class="sw-token-wrap" id="splitTokenWrap">
+                    <input type="text" id="splitPersonInput" class="sw-token-input" placeholder="Add friend name…" autocomplete="off"
+                           onkeydown="handleSplitTokenKey(event)" oninput="updateSplitPreview()">
+                </div>
+            </div>
+
+            <!-- Quick Friend Suggestions (1-tap chips) -->
+            {{if .People}}
+            <div class="sw-comp-suggest-strip">
+                {{range .People}}
+                <button type="button" class="sw-quick-chip" onclick="addSplitFriendChip('{{.Name}}')">
+                    <span class="sw-chip-dot"></span>{{.Name}}
+                </button>
+                {{end}}
+            </div>
+            {{end}}
+
+            <!-- Minimalist Center Body: 2 Clean Underline Rows + 1 Smart Pill -->
+            <div class="sw-comp-body">
+                <div class="sw-underline-row">
+                    <div class="sw-square-icon">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"></path><path d="M8 7h8"></path><path d="M8 11h8"></path><path d="M8 15h5"></path></svg>
+                    </div>
+                    <input type="text" name="description" id="splitDescInput" class="sw-underline-input" placeholder="Enter a description" required>
+                </div>
+
+                <div class="sw-underline-row">
+                    <button type="button" class="sw-square-icon sw-currency-btn" id="splitCurrencyBtn" onclick="cycleSplitCurrency()" title="Tap to change currency">₹</button>
+                    <input type="number" step="any" min="0.01" name="amount" id="splitAmountInput" class="sw-underline-input sw-amount-input font-mono" placeholder="0.00" oninput="updateSplitPreview()" required>
+                </div>
+
+                <!-- Interactive Split Mode Pill (Tap to cycle!) -->
+                <div class="sw-pill-center">
+                    <button type="button" class="sw-mode-pill-btn" id="splitModePillBtn" onclick="cycleSplitMode()">
+                        Paid by <strong>you</strong> and split <strong>equally</strong>.
+                    </button>
+                    <div id="splitLivePreview" class="sw-share-hint">Tap pill above to change who paid or split type</div>
+                </div>
+
+                <!-- Optional Expandable Group / Date Row -->
+                <div id="splitGroupBox" class="sw-extra-drawer hidden">
+                    <input type="text" name="group_name" id="splitGroupInput" class="form-control" placeholder="Group name (e.g. Goa Trip, Flatmates)">
+                </div>
+                <div id="splitDateBox" class="sw-extra-drawer hidden">
+                    <input type="date" name="due_date" id="splitDateInput" class="form-control" value="{{.TodayISO}}">
+                </div>
+            </div>
+
+            <!-- Splitwise Bottom Toolbar -->
+            <div class="sw-comp-bottombar">
+                <button type="button" class="sw-bottom-group-btn" onclick="toggleSplitDrawer('splitGroupBox')">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                    <span id="splitGroupLabel">Choose group</span>
+                </button>
+                <div style="display:flex; align-items:center; gap:0.5rem;">
+                    <button type="button" class="sw-comp-icon-btn" onclick="toggleSplitDrawer('splitDateBox')" title="Due date" aria-label="Due date">
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                    </button>
+                    <button type="submit" class="btn btn-sm btn-primary" style="border-radius:10px; padding:0.45rem 1rem;">Save</button>
+                </div>
             </div>
         </form>
     </div>
 </div>
 
 <script>
+const splitFriendsList = [];
+const splitModes = [
+    { dir: 'owed_to_me', mode: 'equal', inc: '1', label: 'Paid by <strong>you</strong> and split <strong>equally</strong>.' },
+    { dir: 'i_owe',      mode: 'equal', inc: '1', label: 'Paid by <strong>them</strong> and split <strong>equally</strong>.' },
+    { dir: 'owed_to_me', mode: 'exact', inc: '0', label: '<strong>They</strong> owe you the <strong>full amount</strong>.' },
+    { dir: 'i_owe',      mode: 'exact', inc: '0', label: '<strong>You</strong> owe them the <strong>full amount</strong>.' }
+];
+let splitModeIdx = 0;
+const splitCurrencies = [
+    { code: 'INR', sym: '₹' },
+    { code: 'USD', sym: '$' },
+    { code: 'EUR', sym: '€' },
+    { code: 'GBP', sym: '£' }
+];
+let splitCurrIdx = 0;
+
 function openAddSplitModal() {
     document.getElementById('addSplitModal').style.display = 'flex';
     updateSplitPreview();
+    setTimeout(() => document.getElementById('splitPersonInput')?.focus(), 80);
 }
 function closeAddSplitModal() { document.getElementById('addSplitModal').style.display = 'none'; }
 
@@ -304,53 +334,122 @@ function toggleFriendDrawer(rowEl) {
     if (items) items.classList.toggle('hidden');
 }
 
-function pickSplitDir(dir) {
-    document.getElementById('splitDirInput').value = dir;
-    const inBtn = document.getElementById('dirBtnIn');
-    const outBtn = document.getElementById('dirBtnOut');
-    inBtn.classList.remove('active-in', 'active-out');
-    outBtn.classList.remove('active-in', 'active-out');
-    if (dir === 'owed_to_me') inBtn.classList.add('active-in');
-    else outBtn.classList.add('active-out');
+function renderSplitFriendChips() {
+    const wrap = document.getElementById('splitTokenWrap');
+    const inp = document.getElementById('splitPersonInput');
+    wrap.querySelectorAll('.sw-friend-pill').forEach(el => el.remove());
+    splitFriendsList.forEach((name, idx) => {
+        const pill = document.createElement('span');
+        pill.className = 'sw-friend-pill';
+        pill.innerHTML = `<span class="sw-pill-avatar">${name.charAt(0).toUpperCase()}</span><span>${name}</span><button type="button" class="sw-pill-x" onclick="removeSplitFriendChip(${idx})">&times;</button>`;
+        wrap.insertBefore(pill, inp);
+    });
+    inp.placeholder = splitFriendsList.length ? 'Add another…' : 'Add friend name…';
     updateSplitPreview();
 }
 
-function appendFriendName(name) {
-    const inp = document.getElementById('splitPeopleInput');
-    const existing = inp.value.split(',').map(s => s.trim()).filter(Boolean);
-    if (!existing.some(e => e.toLowerCase() === name.toLowerCase())) {
-        existing.push(name);
-        inp.value = existing.join(', ');
+function addSplitFriendChip(name) {
+    const cleaned = (name || '').trim();
+    if (!cleaned) return;
+    if (!splitFriendsList.some(f => f.toLowerCase() === cleaned.toLowerCase())) {
+        splitFriendsList.push(cleaned);
     }
+    const inp = document.getElementById('splitPersonInput');
+    if (inp) inp.value = '';
+    renderSplitFriendChips();
+}
+
+function removeSplitFriendChip(idx) {
+    splitFriendsList.splice(idx, 1);
+    renderSplitFriendChips();
+}
+
+function handleSplitTokenKey(e) {
+    const inp = e.target;
+    if (e.key === 'Enter' || e.key === ',') {
+        e.preventDefault();
+        addSplitFriendChip(inp.value.replace(/,/g, ''));
+    } else if (e.key === 'Backspace' && inp.value === '' && splitFriendsList.length > 0) {
+        splitFriendsList.pop();
+        renderSplitFriendChips();
+    }
+}
+
+function cycleSplitMode() {
+    splitModeIdx = (splitModeIdx + 1) % splitModes.length;
+    const m = splitModes[splitModeIdx];
+    document.getElementById('splitDirInput').value = m.dir;
+    document.getElementById('splitModeInput').value = m.mode;
+    document.getElementById('includeMeInput').value = m.inc;
+    document.getElementById('splitModePillBtn').innerHTML = m.label;
     updateSplitPreview();
+}
+
+function cycleSplitCurrency() {
+    splitCurrIdx = (splitCurrIdx + 1) % splitCurrencies.length;
+    const c = splitCurrencies[splitCurrIdx];
+    document.getElementById('splitCurrencyInput').value = c.code;
+    document.getElementById('splitCurrencyBtn').textContent = c.sym;
+    updateSplitPreview();
+}
+
+function toggleSplitDrawer(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('hidden');
+    if (!el.classList.contains('hidden')) {
+        el.querySelector('input')?.focus();
+    }
 }
 
 function updateSplitPreview() {
-    const rawPeople = document.getElementById('splitPeopleInput')?.value || '';
-    const friends = rawPeople.split(',').map(s => s.trim()).filter(Boolean);
+    const typed = (document.getElementById('splitPersonInput')?.value || '').trim();
+    const allFriends = [...splitFriendsList];
+    if (typed) {
+        typed.split(',').map(s => s.trim()).filter(Boolean).forEach(n => {
+            if (!allFriends.some(f => f.toLowerCase() === n.toLowerCase())) allFriends.push(n);
+        });
+    }
     const amt = parseFloat(document.getElementById('splitAmountInput')?.value || '0');
-    const mode = document.getElementById('splitModeSelect')?.value || 'equal';
-    const includeMe = document.getElementById('includeMeCheck')?.checked;
-    const dir = document.getElementById('splitDirInput')?.value || 'owed_to_me';
-    const includeWrap = document.getElementById('includeMeWrap');
+    const m = splitModes[splitModeIdx];
+    const sym = splitCurrencies[splitCurrIdx].sym;
     const box = document.getElementById('splitLivePreview');
-
-    if (includeWrap) includeWrap.style.display = (mode === 'equal') ? 'flex' : 'none';
     if (!box) return;
 
-    if (friends.length === 0 || !(amt > 0)) {
-        box.textContent = 'Enter friends & amount to see each person\'s share.';
+    if (allFriends.length === 0 || !(amt > 0)) {
+        box.textContent = 'Tap pill above to switch who paid or split type';
         return;
     }
-
     let perPerson = amt;
-    if (mode === 'equal') {
-        const div = friends.length + (includeMe ? 1 : 0);
-        perPerson = amt / div;
+    if (m.mode === 'equal') {
+        perPerson = amt / (allFriends.length + (m.inc === '1' ? 1 : 0));
     }
-    const totalTracked = perPerson * friends.length;
-    const verb = (dir === 'owed_to_me') ? 'owes you' : 'you owe';
-    box.innerHTML = `<strong>₹${perPerson.toFixed(2)} / person</strong> · ${friends.length} friend(s) (${verb} <strong>₹${totalTracked.toFixed(2)}</strong> total)`;
+    const totalTracked = perPerson * allFriends.length;
+    const verb = (m.dir === 'owed_to_me') ? 'owed to you' : 'you owe';
+    box.innerHTML = `<strong style="color:#34d399;">${sym}${perPerson.toFixed(2)} / person</strong> · ${allFriends.length} friend(s) (${sym}${totalTracked.toFixed(2)} ${verb})`;
 }
+
+function prepareSplitSubmit() {
+    const typed = (document.getElementById('splitPersonInput')?.value || '').trim();
+    if (typed) {
+        typed.split(',').map(s => s.trim()).filter(Boolean).forEach(addSplitFriendChip);
+    }
+    if (splitFriendsList.length === 0) {
+        document.getElementById('splitPersonInput')?.focus();
+        return false;
+    }
+    document.getElementById('splitPeopleHidden').value = splitFriendsList.join(', ');
+    return true;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const gInp = document.getElementById('splitGroupInput');
+    if (gInp) {
+        gInp.addEventListener('input', () => {
+            const lbl = document.getElementById('splitGroupLabel');
+            if (lbl) lbl.textContent = gInp.value.trim() || 'Choose group';
+        });
+    }
+});
 </script>
 {{end}}
